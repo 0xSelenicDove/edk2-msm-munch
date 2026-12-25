@@ -38,6 +38,7 @@
 #include <Protocol/SimpleFileSystem.h>
 #include <Protocol/SimpleTextOut.h>
 
+#include "MunchPcieSelfTest.h"
 #include "MunchPcieSmmu.h"
 
 // The BAR probe places BAR0 and enables memory/bus-master on the endpoint.  It is a debugging aid:
@@ -250,6 +251,7 @@ STATIC UINT32          mTcs = 0xFFFFFFFFU;
 #define MEM_LAST                0x63FFFFFFU
 
 #define PARF_SYS_CTRL           0x000U
+#define SYS_CTRL_VALUE          0x365EU           // whole register as Android sets it (P2 power-down mux off)
 #define PARF_PHY_CTRL           0x040U
 #define PARF_DBI_BASE_ADDR      0x168U
 #define PARF_SLV_ADDR_SPACE     0x16CU            // older layout (kept)
@@ -847,7 +849,7 @@ ParfInit (
   PARF_W (PARF_DEVICE_TYPE, 4);                           // root complex
   PARF_W (PARF_PHY_CTRL, PARF_R (PARF_PHY_CTRL) & ~(UINT32)BIT0);   // PHY_TEST_PWR_DOWN off
   PARF_W (PARF_DBI_BASE_ADDR, 0);
-  PARF_W (PARF_SYS_CTRL, PARF_R (PARF_SYS_CTRL) & ~(UINT32)BIT7);   // MAC_PHY_POWERDOWN_IN_P2_D_MUX_EN off
+  PARF_W (PARF_SYS_CTRL, SYS_CTRL_VALUE);
   PARF_W (PARF_MHI_CLOCK_RESET, PARF_R (PARF_MHI_CLOCK_RESET) | BIT4);
   PARF_W (PARF_AXI_WR_ADDR_HALT, PARF_R (PARF_AXI_WR_ADDR_HALT) | BIT31);
   PARF_W (PARF_SLV_ADDR_SPACE, PCIE_AXI_SIZE);
@@ -1222,8 +1224,9 @@ BarProbe (
   Log (L"  endpoint restored: cmd %08x bar0 %08x\r\n", MmioRead32 (CONF_BASE + 0x04), MmioRead32 (CONF_BASE + 0x10));
 }
 
+/** Returns TRUE when the chip answers with the expected ID. **/
 STATIC
-VOID
+BOOLEAN
 BringUp (
   VOID
   )
@@ -1245,7 +1248,7 @@ BringUp (
   STEP (L"2 rpmh\r\n");
   if (!RscInit ()) {
     Log (L"  RSC not usable: stop\r\n");
-    return;
+    return FALSE;
   }
   CmdDbDump ();
   PinsInit ();
@@ -1272,12 +1275,12 @@ BringUp (
   STEP (L"3 gdsc+clocks\r\n");
   if (!GdscEnable ()) {
     LogFlush ();
-    return;
+    return FALSE;
   }
   if (!ClocksEnable ()) {
     Log (L"  stop before touching PARF\r\n");
     LogFlush ();
-    return;
+    return FALSE;
   }
   // Pulse the controller and PHY resets with the clocks running (as the Linux driver does).
   ResetBcr (GCC_PCIE0_BCR, TRUE);
@@ -1294,7 +1297,7 @@ BringUp (
   ParfInit ();
   if (!PhyStart ()) {
     LogFlush ();
-    return;
+    return FALSE;
   }
   MicroSecondDelay (1000);
   Log (L"  pipe cbcr %08x\r\n", GCC_R (GCC_PCIE0_PIPE_CBCR));
@@ -1316,7 +1319,7 @@ BringUp (
   LogFlush ();
   if (!Up) {
     Log (L"  no link: endpoint not reachable\r\n");
-    return;
+    return FALSE;
   }
   Log (L"  link speed %u width x%u\r\n", (DBI_R (DBI_LNKCTL_STA) >> 16) & 0xFU,
        (DBI_R (DBI_LNKCTL_STA) >> 20) & 0x3FU);
@@ -1351,6 +1354,7 @@ BringUp (
 
   Log (L"MunchPcie: %a\r\n", (Id == 0x110117CBU) ? "QCA6390 FOUND" : "unexpected ID");
   LogFlush ();
+  return Id == 0x110117CBU;
 }
 
 STATIC
@@ -1364,7 +1368,14 @@ MunchPcieReadyToBoot (
   gBS->CloseEvent (Event);
 
   mLog = AllocateZeroPool (LOG_CAPACITY);
-  BringUp ();
+  if (BringUp ()) {
+    WifiLoadSelfTest (DBI_BASE, CONF_BASE, MEM_BASE + 0x100000U);
+    // Power the chip off and start over, so Windows gets it untouched by the test.
+    PinsInit ();
+    MicroSecondDelay (100000);
+    BringUp ();
+    WifiLoadSelfTestSummary ();
+  }
   LogFlush ();
   MicroSecondDelay (MUNCH_PCIE_HOLD_US);
 }

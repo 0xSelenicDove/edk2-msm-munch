@@ -165,3 +165,16 @@ driver install, and moving the code out of the test-style "hold the screen 20 s"
   is in use. The download still fails, but differently: `ERROR_DBG1`/`DBG3` are 0 and it stops after 233 ms.
 * **Next attempt:** make the untranslated accesses write-back cacheable (`SCTLR` 0x0A1F0000), as Qualcomm's
   Android driver does for `dma-coherent` devices. Assumption being tested: the chip was reading stale RAM.
+* **Result of the cacheable version (3998534):** accepted by the SMMU, but the failure is identical. Stale RAM is
+  not the cause, or not the only one.
+
+## Firmware load self-test (`MunchPcieSelfTest.c`)
+
+Does the BHI download from our firmware, without Windows, six times: Windows image, Android image, odd address,
+image only in the CPU caches, blank image, memory access blocked. Comparing the error codes shows whether the chip
+cannot read RAM or rejects what it reads. Results are in `\munch-pcie.log`. The chip is power-cycled and brought up
+again afterwards. The images come from the ESP (`\munch-repair\wlan-1700\wlanfw20.mbn`,
+`\munch-repair\selftest\amss20.bin`) and must not be committed.
+
+The same build writes `PARF_SYS_CTRL` = 0x365E like Android. The old code cleared bit 7 instead of bit 29
+(MAC_PHY_POWERDOWN_IN_P2_D_MUX_EN).

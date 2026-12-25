@@ -36,4 +36,21 @@ SmmuAllowPcie0 (
   VOID
   );
 
+/** Self-test: cut the Wi-Fi chip off from memory (TRUE) or let it through again (FALSE). **/
+BOOLEAN
+SmmuBlockWifi (
+  IN BOOLEAN  Block
+  );
+
+/** Self-test: forget / log the SMMU faults recorded so far. **/
+VOID
+SmmuFaultsClear (
+  VOID
+  );
+
+VOID
+SmmuFaultsLog (
+  VOID
+  );
+
 #endif

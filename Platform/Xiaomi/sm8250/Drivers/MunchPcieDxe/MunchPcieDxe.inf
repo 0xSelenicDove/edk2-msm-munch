@@ -8,6 +8,8 @@
 
 [Sources]
   MunchPcieDxe.c
+  MunchPcieSelfTest.c
+  MunchPcieSelfTest.h
   MunchPcieSmmu.c
   MunchPcieSmmu.h
 
@@ -17,6 +19,7 @@
 [LibraryClasses]
   BaseLib
   BaseMemoryLib
+  CacheMaintenanceLib
   DebugLib
   DxeServicesTableLib
   IoLib

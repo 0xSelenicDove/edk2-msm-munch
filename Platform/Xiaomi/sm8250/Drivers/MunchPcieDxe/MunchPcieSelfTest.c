@@ -1,0 +1,486 @@
+/** @file
+  Firmware download self-test for the QCA6390, independent of Windows.
+
+  The Windows driver stops at "MHIDownloadSBL: ERROR - image transfer failed", error 0xEF110000, and that
+  code is not documented.  This does the same download (BHI: address, size, doorbell, wait) with a known
+  buffer, then with a blank one and with memory access cut off, so the codes can be compared.
+
+  Sequences: mainline Linux ath11k_pci_sw_reset (ath11k/pci.c) and mhi_fw_load_bhi (bus/mhi/host/boot.c).
+  The images are read from the ESP and are not part of this repository.
+**/
+
+#include <Library/BaseLib.h>
+#include <Library/BaseMemoryLib.h>
+#include <Library/CacheMaintenanceLib.h>
+#include <Library/IoLib.h>
+#include <Library/MemoryAllocationLib.h>
+#include <Library/TimerLib.h>
+#include <Library/UefiBootServicesTableLib.h>
+#include <Protocol/SimpleFileSystem.h>
+
+#include "MunchPcieSelfTest.h"
+#include "MunchPcieSmmu.h"
+
+#define WINDOWS_IMAGE           L"\\munch-repair\\wlan-1700\\wlanfw20.mbn"
+#define ANDROID_IMAGE           L"\\munch-repair\\selftest\\amss20.bin"
+
+#define LOAD_SIZE               0x80000U         // both drivers send the first 512 KB
+#define BUFFER_SIZE             (3 * LOAD_SIZE)  // room to align to 512 KB and to test an odd offset
+#define ODD_OFFSET              0x34000U         // the Windows buffer has this offset within 512 KB
+#define LOAD_TIMEOUT_MS         1000U
+#define PBL_TIMEOUT_MS          500U
+
+// PCI config space
+#define CFG_COMMAND             0x04U
+#define CMD_MEMORY              BIT1
+#define CMD_BUS_MASTER          BIT2
+#define CMD_INTX_OFF            BIT10
+#define CFG_BAR0                0x10U
+#define CFG_BAR1                0x14U
+#define CFG_DEVCTL_STATUS       0x78U            // PCIe capability is at 0x70 in both devices
+#define DEVSTATUS_ERRORS        0x000F0000U
+#define CFG_EXT_CAP             0x100U
+#define EXT_CAP_AER             0x0001U
+#define AER_UNCORRECTABLE       0x04U
+#define AER_CORRECTABLE         0x10U
+
+// Chip registers.  Offsets from 0x80000 up go through a 512 KB window.
+#define CHIP_WINDOW_SELECT      0x310CU
+#define CHIP_WINDOW_ENABLE      BIT30
+#define CHIP_WINDOW_START       0x80000U
+#define CHIP_WINDOW_MASK        0x7FFFFU
+#define CHIP_GLOBAL_RESET       0x3008U
+#define CHIP_HOT_RST            0x01E402BCU
+#define CHIP_HOT_RST_VAL        0x10U
+#define CHIP_INT_ALL_CLEAR      0x01E08228U
+#define CHIP_QFPROM_PWR_CTRL    0x01F8031CU
+#define CHIP_VDD4BLOW           0x4U
+#define CHIP_WARM_SW_ENTRY      0x01F80504U
+#define CHIP_RESET_CAUSE        0x01F8060CU
+#define MHI_BHIOFF              0x28U
+#define MHI_CTRL                0x38U
+#define MHI_CTRL_RESET          BIT1
+#define MHI_STATUS              0x48U
+
+// Boot ROM download interface, offsets from MHI_BHIOFF
+#define BHI_IMGADDR_LOW         0x08U
+#define BHI_IMGADDR_HIGH        0x0CU
+#define BHI_IMGSIZE             0x10U
+#define BHI_IMGTXDB             0x18U
+#define BHI_INTVEC              0x20U
+#define BHI_EXECENV             0x28U
+#define BHI_STATUS              0x2CU
+#define BHI_ERRCODE             0x30U
+#define BHI_ERRDBG1             0x34U
+#define BHI_ERRDBG2             0x38U
+#define BHI_ERRDBG3             0x3CU
+#define BHI_STATUS_SHIFT        30
+#define BHI_DONE                2U
+#define EXECENV_BOOT_ROM        0U
+
+typedef enum {
+  LoadClean,                                     // image written back to RAM
+  LoadCachedOnly,                                // RAM holds zeros, the image is only in the CPU caches
+  LoadBlocked                                    // SMMU entry removed: the chip cannot read anything
+} LOAD_MODE;
+
+typedef enum {
+  ImageWindows,
+  ImageAndroid,
+  ImageBlank,
+  ImageCount
+} LOAD_IMAGE;
+
+typedef struct {
+  CONST CHAR16  *Name;
+  LOAD_IMAGE    Image;
+  LOAD_MODE     Mode;
+  UINT32        Offset;
+} LOAD_CASE;
+
+typedef struct {
+  BOOLEAN  Ran;
+  UINT32   Status;
+  UINT32   Error;
+  UINT32   Debug1;
+  UINT32   Ms;
+} LOAD_RESULT;
+
+STATIC CONST LOAD_CASE  mCases[] = {
+  { L"windows image",           ImageWindows, LoadClean,      0          },
+  { L"android image",           ImageAndroid, LoadClean,      0          },
+  { L"windows, odd address",    ImageWindows, LoadClean,      ODD_OFFSET },
+  { L"windows, in cache only",  ImageWindows, LoadCachedOnly, 0          },
+  { L"blank image",             ImageBlank,   LoadClean,      0          },
+  { L"windows, memory blocked", ImageWindows, LoadBlocked,    0          }
+};
+
+STATIC LOAD_RESULT  mResults[ARRAY_SIZE (mCases)];
+STATIC UINT32       mBar;
+STATIC UINT32       mBhi;
+STATIC UINT32       mRpCfg;
+STATIC UINT32       mEpCfg;
+
+STATIC
+UINT32
+ChipAddress (
+  IN UINT32  Offset
+  )
+{
+  if (Offset < CHIP_WINDOW_START) {
+    return mBar + Offset;
+  }
+  MmioWrite32 (mBar + CHIP_WINDOW_SELECT, CHIP_WINDOW_ENABLE | ((Offset >> 19) & 0x3FU));
+  MmioRead32 (mBar + CHIP_WINDOW_SELECT);
+  return mBar + CHIP_WINDOW_START + (Offset & CHIP_WINDOW_MASK);
+}
+
+STATIC
+UINT32
+ChipRead (
+  IN UINT32  Offset
+  )
+{
+  return MmioRead32 (ChipAddress (Offset));
+}
+
+STATIC
+VOID
+ChipWrite (
+  IN UINT32  Offset,
+  IN UINT32  Value
+  )
+{
+  MmioWrite32 (ChipAddress (Offset), Value);
+}
+
+/** Bring the chip back to its boot ROM.  FALSE if it does not get there. **/
+STATIC
+BOOLEAN
+ChipReset (
+  VOID
+  )
+{
+  UINT32  Ms;
+  UINT32  Env;
+
+  ChipWrite (CHIP_HOT_RST, ChipRead (CHIP_HOT_RST) | CHIP_HOT_RST_VAL);
+  MicroSecondDelay (5000);
+  ChipWrite (CHIP_INT_ALL_CLEAR, 0xFFFFFFFFU);
+  ChipWrite (CHIP_QFPROM_PWR_CTRL, ChipRead (CHIP_QFPROM_PWR_CTRL) & ~CHIP_VDD4BLOW);
+  ChipWrite (CHIP_WARM_SW_ENTRY, 0);
+  MicroSecondDelay (10000);
+  ChipRead (CHIP_RESET_CAUSE);                   // cleared by reading
+
+  ChipWrite (CHIP_GLOBAL_RESET, ChipRead (CHIP_GLOBAL_RESET) | BIT0);
+  ChipRead (CHIP_GLOBAL_RESET);
+  MicroSecondDelay (10000);
+  ChipWrite (CHIP_GLOBAL_RESET, ChipRead (CHIP_GLOBAL_RESET) & ~(UINT32)BIT0);
+  ChipRead (CHIP_GLOBAL_RESET);
+  MicroSecondDelay (10000);
+  ChipWrite (MHI_CTRL, MHI_CTRL_RESET);
+  MicroSecondDelay (50000);
+
+  mBhi = ChipRead (MHI_BHIOFF);
+  if ((mBhi == 0) || (mBhi >= CHIP_WINDOW_START)) {
+    Log (L"    reset: bad bhi offset %08x\r\n", mBhi);
+    return FALSE;
+  }
+  Env = 0xFFFFFFFFU;
+  for (Ms = 0; Ms < PBL_TIMEOUT_MS; Ms++) {
+    Env = ChipRead (mBhi + BHI_EXECENV);
+    if (Env == EXECENV_BOOT_ROM) {
+      return TRUE;
+    }
+    MicroSecondDelay (1000);
+  }
+  Log (L"    reset: no boot rom, env %08x mhi status %08x\r\n", Env, ChipRead (MHI_STATUS));
+  return FALSE;
+}
+
+/** Offset of the Advanced Error Reporting capability, 0 if there is none. **/
+STATIC
+UINT32
+AerOffset (
+  IN UINT32  Cfg
+  )
+{
+  UINT32  Offset;
+  UINT32  Header;
+  UINT32  Guard;
+
+  Offset = CFG_EXT_CAP;
+  for (Guard = 0; (Guard < 32) && (Offset >= CFG_EXT_CAP); Guard++) {
+    Header = MmioRead32 (Cfg + Offset);
+    if ((Header == 0) || (Header == 0xFFFFFFFFU)) {
+      return 0;
+    }
+    if ((Header & 0xFFFFU) == EXT_CAP_AER) {
+      return Offset;
+    }
+    Offset = (Header >> 20) & 0xFFCU;
+  }
+  return 0;
+}
+
+STATIC
+VOID
+PcieErrorsClear (
+  IN UINT32  Cfg
+  )
+{
+  UINT32  Aer;
+
+  MmioWrite32 (Cfg + CFG_DEVCTL_STATUS, (MmioRead32 (Cfg + CFG_DEVCTL_STATUS) & 0xFFFFU) | DEVSTATUS_ERRORS);
+  Aer = AerOffset (Cfg);
+  if (Aer != 0) {
+    MmioWrite32 (Cfg + Aer + AER_UNCORRECTABLE, 0xFFFFFFFFU);
+    MmioWrite32 (Cfg + Aer + AER_CORRECTABLE, 0xFFFFFFFFU);
+  }
+}
+
+STATIC
+VOID
+PcieErrorsLog (
+  IN CONST CHAR16  *Name,
+  IN UINT32        Cfg
+  )
+{
+  UINT32  Aer;
+
+  Aer = AerOffset (Cfg);
+  Log (L"    %s devsta %04x aer u %08x c %08x\r\n", Name, MmioRead32 (Cfg + CFG_DEVCTL_STATUS) >> 16,
+       (Aer != 0) ? MmioRead32 (Cfg + Aer + AER_UNCORRECTABLE) : 0,
+       (Aer != 0) ? MmioRead32 (Cfg + Aer + AER_CORRECTABLE) : 0);
+}
+
+/** First LOAD_SIZE bytes of a file on the ESP, or NULL.  Free with FreePool. **/
+STATIC
+UINT8 *
+ReadImage (
+  IN CHAR16  *Path
+  )
+{
+  EFI_HANDLE                       *Handles;
+  EFI_SIMPLE_FILE_SYSTEM_PROTOCOL  *Fs;
+  EFI_FILE_PROTOCOL                *Root;
+  EFI_FILE_PROTOCOL                *File;
+  UINTN                            Count;
+  UINTN                            I;
+  UINTN                            Size;
+  UINT8                            *Image;
+
+  if (EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiSimpleFileSystemProtocolGuid, NULL, &Count, &Handles))) {
+    return NULL;
+  }
+  Image = NULL;
+  for (I = 0; (I < Count) && (Image == NULL); I++) {
+    if (EFI_ERROR (gBS->HandleProtocol (Handles[I], &gEfiSimpleFileSystemProtocolGuid, (VOID **)&Fs)) ||
+        EFI_ERROR (Fs->OpenVolume (Fs, &Root))) {
+      continue;
+    }
+    if (!EFI_ERROR (Root->Open (Root, &File, Path, EFI_FILE_MODE_READ, 0))) {
+      Image = AllocateZeroPool (LOAD_SIZE);
+      Size  = LOAD_SIZE;
+      if ((Image != NULL) && (EFI_ERROR (File->Read (File, &Size, Image)) || (Size != LOAD_SIZE))) {
+        FreePool (Image);
+        Image = NULL;
+      }
+      File->Close (File);
+    }
+    Root->Close (Root);
+  }
+  FreePool (Handles);
+  Log (L"  %s: %a\r\n", Path, (Image != NULL) ? "read" : "NOT FOUND");
+  return Image;
+}
+
+STATIC
+VOID
+FillBuffer (
+  IN UINT8        *Buffer,
+  IN CONST UINT8  *Image,
+  IN LOAD_MODE    Mode
+  )
+{
+  if (Mode == LoadCachedOnly) {
+    ZeroMem (Buffer, LOAD_SIZE);
+    WriteBackInvalidateDataCacheRange (Buffer, LOAD_SIZE);
+  }
+  CopyMem (Buffer, Image, LOAD_SIZE);
+  if (Mode != LoadCachedOnly) {
+    WriteBackInvalidateDataCacheRange (Buffer, LOAD_SIZE);
+  }
+  MemoryFence ();
+}
+
+/** Ring the doorbell and wait for the boot ROM's verdict. **/
+STATIC
+LOAD_RESULT
+Download (
+  IN UINT64  Address,
+  IN UINT32  Session
+  )
+{
+  LOAD_RESULT  Result;
+
+  ChipWrite (mBhi + BHI_INTVEC, 0);
+  ChipWrite (mBhi + BHI_STATUS, 0);
+  ChipWrite (mBhi + BHI_IMGADDR_HIGH, (UINT32)(Address >> 32));
+  ChipWrite (mBhi + BHI_IMGADDR_LOW, (UINT32)Address);
+  ChipWrite (mBhi + BHI_IMGSIZE, LOAD_SIZE);
+  ChipWrite (mBhi + BHI_IMGTXDB, Session);
+
+  Result.Ran = TRUE;
+  for (Result.Ms = 0; Result.Ms < LOAD_TIMEOUT_MS; Result.Ms++) {
+    Result.Status = ChipRead (mBhi + BHI_STATUS) >> BHI_STATUS_SHIFT;
+    if (Result.Status != 0) {
+      break;
+    }
+    MicroSecondDelay (1000);
+  }
+  Result.Error  = ChipRead (mBhi + BHI_ERRCODE);
+  Result.Debug1 = ChipRead (mBhi + BHI_ERRDBG1);
+  return Result;
+}
+
+STATIC
+CONST CHAR8 *
+Verdict (
+  IN CONST LOAD_RESULT  *Result
+  )
+{
+  if (!Result->Ran) {
+    return "not run";
+  }
+  if (Result->Status == BHI_DONE) {
+    return "LOADED";
+  }
+  return (Result->Status == 0) ? "no answer" : "refused";
+}
+
+STATIC
+LOAD_RESULT
+RunCase (
+  IN CONST LOAD_CASE  *Case,
+  IN UINT32           Session,
+  IN UINT8            *Buffer,
+  IN CONST UINT8      *Image
+  )
+{
+  LOAD_RESULT  Result;
+
+  ZeroMem (&Result, sizeof (Result));
+  Log (L"  test %u: %s @%lx\r\n", Session, Case->Name, (UINT64)(UINTN)Buffer);
+  LogFlush ();
+  if (!ChipReset ()) {
+    return Result;
+  }
+  FillBuffer (Buffer, Image, Case->Mode);
+  PcieErrorsClear (mRpCfg);
+  PcieErrorsClear (mEpCfg);
+  SmmuFaultsClear ();
+  if ((Case->Mode == LoadBlocked) && !SmmuBlockWifi (TRUE)) {
+    Log (L"    could not block memory access\r\n");
+    SmmuBlockWifi (FALSE);
+    return Result;
+  }
+
+  Result = Download ((UINT64)(UINTN)Buffer, Session);
+
+  Log (L"    %a after %u ms: err %08x dbg %08x %08x %08x\r\n", Verdict (&Result), Result.Ms, Result.Error,
+       Result.Debug1, ChipRead (mBhi + BHI_ERRDBG2), ChipRead (mBhi + BHI_ERRDBG3));
+  SmmuFaultsLog ();
+  PcieErrorsLog (L"root port", mRpCfg);
+  PcieErrorsLog (L"chip     ", mEpCfg);
+  MicroSecondDelay (100000);
+  Log (L"    env %08x mhi status %08x\r\n", ChipRead (mBhi + BHI_EXECENV), ChipRead (MHI_STATUS));
+  if (Case->Mode == LoadBlocked) {
+    SmmuBlockWifi (FALSE);
+  }
+  LogFlush ();
+  return Result;
+}
+
+STATIC
+VOID
+RunAll (
+  IN UINT8  *Buffer,
+  IN UINT8  *Images[ImageCount]
+  )
+{
+  UINTN  I;
+
+  for (I = 0; I < ARRAY_SIZE (mCases); I++) {
+    if (MmioRead32 (mEpCfg) == 0xFFFFFFFFU) {
+      Log (L"  chip is gone from the bus: stop\r\n");
+      return;
+    }
+    if (Images[mCases[I].Image] != NULL) {
+      mResults[I] = RunCase (&mCases[I], (UINT32)I + 1, Buffer + mCases[I].Offset, Images[mCases[I].Image]);
+    }
+  }
+}
+
+VOID
+WifiLoadSelfTest (
+  IN UINT32  RpCfg,
+  IN UINT32  EpCfg,
+  IN UINT32  Bar
+  )
+{
+  EFI_PHYSICAL_ADDRESS  Memory;
+  UINT8                 *Images[ImageCount];
+  UINTN                 I;
+
+  Log (L"9 firmware load self-test\r\n");
+  mRpCfg = RpCfg;
+  mEpCfg = EpCfg;
+  mBar   = Bar;
+  Memory = MAX_UINT32;
+  if (EFI_ERROR (gBS->AllocatePages (AllocateMaxAddress, EfiBootServicesData, EFI_SIZE_TO_PAGES (BUFFER_SIZE), &Memory))) {
+    Log (L"  no memory for the test\r\n");
+    return;
+  }
+  Images[ImageWindows] = ReadImage (WINDOWS_IMAGE);
+  Images[ImageAndroid] = ReadImage (ANDROID_IMAGE);
+  Images[ImageBlank]   = AllocateZeroPool (LOAD_SIZE);
+
+  MmioWrite32 (EpCfg + CFG_BAR0, Bar);
+  MmioWrite32 (EpCfg + CFG_BAR1, 0);
+  MmioWrite32 (EpCfg + CFG_COMMAND, CMD_MEMORY | CMD_BUS_MASTER | CMD_INTX_OFF);
+  Log (L"  bar0 %08x cmd %08x rp cmd %08x\r\n", MmioRead32 (EpCfg + CFG_BAR0), MmioRead32 (EpCfg + CFG_COMMAND),
+       MmioRead32 (RpCfg + CFG_COMMAND));
+  LogFlush ();
+
+  RunAll ((UINT8 *)(UINTN)ALIGN_VALUE (Memory, LOAD_SIZE), Images);
+
+  // Stop the chip before its buffer is given back.
+  if (MmioRead32 (EpCfg) != 0xFFFFFFFFU) {
+    ChipReset ();
+    MmioWrite32 (EpCfg + CFG_COMMAND, 0);
+    MmioWrite32 (EpCfg + CFG_BAR0, 0);
+  }
+  MicroSecondDelay (10000);
+  for (I = 0; I < ImageCount; I++) {
+    if (Images[I] != NULL) {
+      FreePool (Images[I]);
+    }
+  }
+  gBS->FreePages (Memory, EFI_SIZE_TO_PAGES (BUFFER_SIZE));
+  LogFlush ();
+}
+
+VOID
+WifiLoadSelfTestSummary (
+  VOID
+  )
+{
+  UINTN  I;
+
+  Log (L"self-test results:\r\n");
+  for (I = 0; I < ARRAY_SIZE (mCases); I++) {
+    Log (L"  %u %s: %a, err %08x dbg1 %08x, %u ms\r\n", (UINT32)I + 1, mCases[I].Name, Verdict (&mResults[I]),
+         mResults[I].Error, mResults[I].Debug1, mResults[I].Ms);
+  }
+}

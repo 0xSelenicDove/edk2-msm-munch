@@ -44,6 +44,7 @@
 #define ID0_NUMSMRG             0xFFU
 #define SMMU_ID1                0x024U
 #define ID1_NUMCB               0xFFU
+#define SMMU_GFAR               0x040U
 #define SMMU_GFSR               0x048U
 #define SMMU_GFSYNR0            0x050U
 #define SMMU_GFSYNR1            0x054U
@@ -57,6 +58,9 @@
 #define S2CR_BYPASS             ((S2CR_TYPE_BYPASS << 16) | 0xFFU)
 #define CBAR_S1_TRANS_S2_BYPASS BIT16
 #define SCTLR_M                 BIT0
+#define CB_FSR                  0x058U           // context bank: fault status, address, syndrome
+#define CB_FAR                  0x060U
+#define CB_FSYNR0               0x068U
 // Untranslated accesses are made write-back cacheable (RACFG = RA, WACFG = WA, MTCFG, MemAttr = 0xF), as
 // Qualcomm's Android driver does for dma-coherent devices.  RC0 is one, and our ACPI says _CCA = 1, so
 // Windows leaves data in the CPU caches.  With 0 here the chip may read stale RAM.
@@ -69,6 +73,8 @@
 
 STATIC UINT32  mGroups;                          // number of stream matching groups
 STATIC UINT32  mBypassBank = NO_INDEX;           // context bank that emulates bypass, if needed
+STATIC UINT32  mBypassBankOffset;                // its register page
+STATIC UINT32  mWifiEntry = NO_INDEX;            // stream matching entry of the Wi-Fi chip
 
 STATIC
 VOID
@@ -171,7 +177,8 @@ BypassBankSetup (
   if ((SMMU_R (Sctlr) & SCTLR_M) != 0) {
     return FALSE;
   }
-  mBypassBank = Bank;
+  mBypassBank       = Bank;
+  mBypassBankOffset = Sctlr;
   return TRUE;
 }
 
@@ -245,6 +252,47 @@ AllowStream (
   }
   Log (L"  sid %04x: entry %u smr %08x s2cr %08x %a\r\n", Sid, I, SMMU_R (SMMU_SMR (I)), SMMU_R (SMMU_S2CR (I)),
        Ok ? "OK" : "FAILED");
+  if (Ok && (Sid == SID_WIFI)) {
+    mWifiEntry = I;
+  }
+}
+
+BOOLEAN
+SmmuBlockWifi (
+  IN BOOLEAN  Block
+  )
+{
+  if (mWifiEntry == NO_INDEX) {
+    return FALSE;
+  }
+  // Without an entry the stream is unknown to the SMMU, the state before SmmuAllowPcie0 () existed.
+  SMMU_W (SMMU_SMR (mWifiEntry), Block ? 0 : (SMR_VALID | SID_WIFI));
+  return ((SMMU_R (SMMU_SMR (mWifiEntry)) & SMR_VALID) == 0) == Block;
+}
+
+VOID
+SmmuFaultsClear (
+  VOID
+  )
+{
+  SMMU_W (SMMU_GFSR, SMMU_R (SMMU_GFSR));        // write 1 to clear
+  if (mBypassBank != NO_INDEX) {
+    SMMU_W (mBypassBankOffset + CB_FSR, SMMU_R (mBypassBankOffset + CB_FSR));
+  }
+}
+
+VOID
+SmmuFaultsLog (
+  VOID
+  )
+{
+  Log (L"    smmu gfsr %08x far %08x synr %08x %08x", SMMU_R (SMMU_GFSR), SMMU_R (SMMU_GFAR),
+       SMMU_R (SMMU_GFSYNR0), SMMU_R (SMMU_GFSYNR1));
+  if (mBypassBank != NO_INDEX) {
+    Log (L" bank fsr %08x far %08x synr %08x", SMMU_R (mBypassBankOffset + CB_FSR),
+         SMMU_R (mBypassBankOffset + CB_FAR), SMMU_R (mBypassBankOffset + CB_FSYNR0));
+  }
+  Log (L"\r\n");
 }
 
 VOID

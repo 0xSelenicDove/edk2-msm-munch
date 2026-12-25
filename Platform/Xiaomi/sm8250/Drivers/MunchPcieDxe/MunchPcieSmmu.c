@@ -57,6 +57,10 @@
 #define S2CR_BYPASS             ((S2CR_TYPE_BYPASS << 16) | 0xFFU)
 #define CBAR_S1_TRANS_S2_BYPASS BIT16
 #define SCTLR_M                 BIT0
+// Untranslated accesses are made write-back cacheable (RACFG = RA, WACFG = WA, MTCFG, MemAttr = 0xF), as
+// Qualcomm's Android driver does for dma-coherent devices.  RC0 is one, and our ACPI says _CCA = 1, so
+// Windows leaves data in the CPU caches.  With 0 here the chip may read stale RAM.
+#define SCTLR_COHERENT_BYPASS   0x0A1F0000U
 
 #define NO_INDEX                0xFFFFFFFFU
 
@@ -161,7 +165,7 @@ BypassBankSetup (
   Sctlr = (Pages + Bank) << Shift;               // SCTLR is the first register of the bank's page
   Log (L"  context bank %u at +%x ...\r\n", Bank, Sctlr);
   LogFlush ();
-  SMMU_W (Sctlr, 0);
+  SMMU_W (Sctlr, SCTLR_COHERENT_BYPASS);
   SMMU_W ((1U << Shift) + Bank * 4, CBAR_S1_TRANS_S2_BYPASS);
   Log (L"    sctlr %08x cbar %08x\r\n", SMMU_R (Sctlr), SMMU_R ((1U << Shift) + Bank * 4));
   if ((SMMU_R (Sctlr) & SCTLR_M) != 0) {

@@ -161,3 +161,7 @@ driver install, and moving the code out of the test-style "hold the screen 20 s"
   apps SMMU. The phone's device tree maps 00:00.0 to stream 0x1C00 and 01:00.0 to 0x1C01, and we ship no IORT.
 * `MunchPcieSmmu.c` fills the table and gives those two streams a bypass entry. The chip can then reach all
   memory: fine for bring-up, but a release needs a real mapping (IORT plus Windows DMA remapping, or similar).
+* **Result of the first version (9611d52):** S2CR "bypass" reads back as "fault", so the context bank workaround
+  is in use. The download still fails, but differently: `ERROR_DBG1`/`DBG3` are 0 and it stops after 233 ms.
+* **Next attempt:** make the untranslated accesses write-back cacheable (`SCTLR` 0x0A1F0000), as Qualcomm's
+  Android driver does for `dma-coherent` devices. Assumption being tested: the chip was reading stale RAM.

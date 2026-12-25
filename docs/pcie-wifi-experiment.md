@@ -148,3 +148,16 @@ driver install, and moving the code out of the test-style "hold the screen 20 s"
   (2140 files) and `..._66e78231ad6de634` (empty) in the driver store, `C:\munch-wlan*`
   folders, CrashControl = small dump / no auto-reboot, SYSTEM and DRIVERS hives dirty after the last
   crash (Windows replays its logs at the next boot).
+
+## Wi-Fi driver, round 4: the chip cannot read RAM
+
+* **The driver logs in plain text to ETW** without any registry change: provider
+  `{bb6f5b93-635c-47be-816f-e895e77064a8}`, all keywords, level 0xff. Start a `logman` session, then
+  `pnputil /restart-device` the adapter. This works for 1.0.1700; other builds were not tried.
+* **1.0.1700 installs and fails with code 10.** BAR0 access, the hardware version (2.0) and 16 MSI messages
+  are fine. All three attempts then stop at `MHIDownloadSBL: ERROR - image transfer failed`,
+  `ERROR_DBG1 0xffe34000` (the image's address in ordinary RAM), `ERROR_DBG3 0x40000`.
+* **Likely cause (not proven when this was written):** nothing programmed the PARF BDF -> stream ID table or the
+  apps SMMU. The phone's device tree maps 00:00.0 to stream 0x1C00 and 01:00.0 to 0x1C01, and we ship no IORT.
+* `MunchPcieSmmu.c` fills the table and gives those two streams a bypass entry. The chip can then reach all
+  memory: fine for bring-up, but a release needs a real mapping (IORT plus Windows DMA remapping, or similar).

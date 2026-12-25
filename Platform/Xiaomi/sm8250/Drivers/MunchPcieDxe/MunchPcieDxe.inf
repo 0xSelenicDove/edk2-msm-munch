@@ -8,6 +8,8 @@
 
 [Sources]
   MunchPcieDxe.c
+  MunchPcieSmmu.c
+  MunchPcieSmmu.h
 
 [Packages]
   MdePkg/MdePkg.dec

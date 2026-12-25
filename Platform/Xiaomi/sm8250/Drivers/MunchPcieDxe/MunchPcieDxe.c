@@ -13,6 +13,7 @@
     5. PARF/DBI root-complex setup (mainline pcie-qcom.c, ops_1_9_0 sequence)
     6. release PERST#, enable LTSSM, wait for link up
     7. outbound iATU window for bus 1 -> read vendor/device ID of 01:00.0 (expect 17CB:1101)
+    8. let the chip access memory: BDF -> stream ID table and SMMU entries (MunchPcieSmmu.c)
 
   Everything is left powered and the iATU windows stay programmed, so the same state can later
   be described to Windows with an MCFG table and a PCI0 node.  The log is shown on screen
@@ -36,6 +37,8 @@
 #include <Guid/FileInfo.h>
 #include <Protocol/SimpleFileSystem.h>
 #include <Protocol/SimpleTextOut.h>
+
+#include "MunchPcieSmmu.h"
 
 // The BAR probe places BAR0 and enables memory/bus-master on the endpoint.  It is a debugging aid:
 // leaving the endpoint enabled stalled the Windows boot (spinner forever), so it is off by default
@@ -70,7 +73,6 @@ LogAppend (
 }
 
 /** Log line: on screen and in the buffer. **/
-STATIC
 VOID
 Log (
   IN CONST CHAR16  *Format,
@@ -88,7 +90,6 @@ Log (
 }
 
 /** Log line: buffer (file) only, for bulk data. **/
-STATIC
 VOID
 LogQuiet (
   IN CONST CHAR16  *Format,
@@ -105,7 +106,6 @@ LogQuiet (
 }
 
 /** Write the whole log to the first volume that looks like the ESP.  Best effort. **/
-STATIC
 VOID
 LogFlush (
   VOID
@@ -1238,6 +1238,8 @@ BringUp (
   STEP (L"1 map\r\n");
   MapRegion (L"parf/phy", PARF_BASE, 0x10000);
   MapRegion (L"axi", PCIE_AXI_BASE, PCIE_AXI_SIZE);
+  // The platform memory map covers the SMMU up to 0x150D0000; its last context banks are above that.
+  MapRegion (L"smmu tail", 0x150D0000U, 0x30000);
 
   // 2. RPMh
   STEP (L"2 rpmh\r\n");
@@ -1342,6 +1344,11 @@ BringUp (
   if (MUNCH_PCIE_BAR_PROBE) {
     BarProbe ();
   }
+
+  // 8. memory access (DMA) for the chip
+  STEP (L"8 smmu\r\n");
+  SmmuAllowPcie0 ();
+
   Log (L"MunchPcie: %a\r\n", (Id == 0x110117CBU) ? "QCA6390 FOUND" : "unexpected ID");
   LogFlush ();
 }

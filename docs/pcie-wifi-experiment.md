@@ -170,11 +170,17 @@ driver install, and moving the code out of the test-style "hold the screen 20 s"
 
 ## Firmware load self-test (`MunchPcieSelfTest.c`)
 
-Does the BHI download from our firmware, without Windows, six times: Windows image, Android image, odd address,
-image only in the CPU caches, blank image, memory access blocked. Comparing the error codes shows whether the chip
-cannot read RAM or rejects what it reads. Results are in `\munch-pcie.log`. The chip is power-cycled and brought up
+Does the BHI download from our firmware, without Windows, five times: Windows image, Android image, odd address,
+image only in the CPU caches, blank image. Off by default (`MUNCH_PCIE_LOAD_TEST`). Results are in `\munch-pcie.log`. The chip is power-cycled and brought up
 again afterwards. The images come from the ESP (`\munch-repair\wlan-1700\wlanfw20.mbn`,
 `\munch-repair\selftest\amss20.bin`) and must not be committed.
 
 The same build writes `PARF_SYS_CTRL` = 0x365E like Android. The old code cleared bit 7 instead of bit 29
 (MAC_PHY_POWERDOWN_IN_P2_D_MUX_EN).
+
+**Result (ad9f7d1):** the first four load in 329-339 ms without SMMU or AER errors. The blank image is refused with
+`EF128100` after 170 ms. So memory access, cache coherency and the Windows image are fine, and `EF128100` means the
+chip read the image but did not accept it. The Windows driver's `EF110000` was not reproduced. Not verified: whether
+the loaded code starts (the execution environment still read 0 after 100 ms).
+
+A sixth case removed the chip's SMMU entry on purpose. That froze the phone until it was reset, so the case is gone.

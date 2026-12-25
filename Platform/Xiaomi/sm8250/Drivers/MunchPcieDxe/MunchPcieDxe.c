@@ -46,6 +46,9 @@
 // and restores the endpoint when it is on.
 #define MUNCH_PCIE_BAR_PROBE FALSE
 
+// Load the chip's firmware from here, without Windows (MunchPcieSelfTest.c).  A diagnosis aid, off by default.
+#define MUNCH_PCIE_LOAD_TEST FALSE
+
 // Seconds the boot screen is held so the log can be read.
 #define MUNCH_PCIE_HOLD_US   8000000U
 #define MUNCH_PCIE_LOG_FILE  L"munch-pcie.log"
@@ -1368,7 +1371,7 @@ MunchPcieReadyToBoot (
   gBS->CloseEvent (Event);
 
   mLog = AllocateZeroPool (LOG_CAPACITY);
-  if (BringUp ()) {
+  if (BringUp () && MUNCH_PCIE_LOAD_TEST) {
     WifiLoadSelfTest (DBI_BASE, CONF_BASE, MEM_BASE + 0x100000U);
     // Power the chip off and start over, so Windows gets it untouched by the test.
     PinsInit ();

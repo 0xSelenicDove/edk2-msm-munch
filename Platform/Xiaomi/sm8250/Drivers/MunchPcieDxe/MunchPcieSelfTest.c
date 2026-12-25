@@ -3,7 +3,9 @@
 
   The Windows driver stops at "MHIDownloadSBL: ERROR - image transfer failed", error 0xEF110000, and that
   code is not documented.  This does the same download (BHI: address, size, doorbell, wait) with a known
-  buffer, then with a blank one and with memory access cut off, so the codes can be compared.
+  buffer and then with a blank one, so the codes can be compared.
+
+  Do not add a case that removes the chip's SMMU entry: that froze the phone until its watchdog reset it.
 
   Sequences: mainline Linux ath11k_pci_sw_reset (ath11k/pci.c) and mhi_fw_load_bhi (bus/mhi/host/boot.c).
   The images are read from the ESP and are not part of this repository.
@@ -80,8 +82,7 @@
 
 typedef enum {
   LoadClean,                                     // image written back to RAM
-  LoadCachedOnly,                                // RAM holds zeros, the image is only in the CPU caches
-  LoadBlocked                                    // SMMU entry removed: the chip cannot read anything
+  LoadCachedOnly                                 // RAM holds zeros, the image is only in the CPU caches
 } LOAD_MODE;
 
 typedef enum {
@@ -111,8 +112,7 @@ STATIC CONST LOAD_CASE  mCases[] = {
   { L"android image",           ImageAndroid, LoadClean,      0          },
   { L"windows, odd address",    ImageWindows, LoadClean,      ODD_OFFSET },
   { L"windows, in cache only",  ImageWindows, LoadCachedOnly, 0          },
-  { L"blank image",             ImageBlank,   LoadClean,      0          },
-  { L"windows, memory blocked", ImageWindows, LoadBlocked,    0          }
+  { L"blank image",             ImageBlank,   LoadClean,      0          }
 };
 
 STATIC LOAD_RESULT  mResults[ARRAY_SIZE (mCases)];
@@ -380,11 +380,6 @@ RunCase (
   PcieErrorsClear (mRpCfg);
   PcieErrorsClear (mEpCfg);
   SmmuFaultsClear ();
-  if ((Case->Mode == LoadBlocked) && !SmmuBlockWifi (TRUE)) {
-    Log (L"    could not block memory access\r\n");
-    SmmuBlockWifi (FALSE);
-    return Result;
-  }
 
   Result = Download ((UINT64)(UINTN)Buffer, Session);
 
@@ -395,9 +390,6 @@ RunCase (
   PcieErrorsLog (L"chip     ", mEpCfg);
   MicroSecondDelay (100000);
   Log (L"    env %08x mhi status %08x\r\n", ChipRead (mBhi + BHI_EXECENV), ChipRead (MHI_STATUS));
-  if (Case->Mode == LoadBlocked) {
-    SmmuBlockWifi (FALSE);
-  }
   LogFlush ();
   return Result;
 }

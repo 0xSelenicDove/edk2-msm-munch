@@ -74,7 +74,6 @@
 STATIC UINT32  mGroups;                          // number of stream matching groups
 STATIC UINT32  mBypassBank = NO_INDEX;           // context bank that emulates bypass, if needed
 STATIC UINT32  mBypassBankOffset;                // its register page
-STATIC UINT32  mWifiEntry = NO_INDEX;            // stream matching entry of the Wi-Fi chip
 
 STATIC
 VOID
@@ -252,22 +251,6 @@ AllowStream (
   }
   Log (L"  sid %04x: entry %u smr %08x s2cr %08x %a\r\n", Sid, I, SMMU_R (SMMU_SMR (I)), SMMU_R (SMMU_S2CR (I)),
        Ok ? "OK" : "FAILED");
-  if (Ok && (Sid == SID_WIFI)) {
-    mWifiEntry = I;
-  }
-}
-
-BOOLEAN
-SmmuBlockWifi (
-  IN BOOLEAN  Block
-  )
-{
-  if (mWifiEntry == NO_INDEX) {
-    return FALSE;
-  }
-  // Without an entry the stream is unknown to the SMMU, the state before SmmuAllowPcie0 () existed.
-  SMMU_W (SMMU_SMR (mWifiEntry), Block ? 0 : (SMR_VALID | SID_WIFI));
-  return ((SMMU_R (SMMU_SMR (mWifiEntry)) & SMR_VALID) == 0) == Block;
 }
 
 VOID

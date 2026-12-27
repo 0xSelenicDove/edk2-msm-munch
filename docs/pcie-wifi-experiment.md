@@ -170,17 +170,31 @@ driver install, and moving the code out of the test-style "hold the screen 20 s"
 
 ## Firmware load self-test (`MunchPcieSelfTest.c`)
 
-Does the BHI download from our firmware, without Windows, five times: Windows image, Android image, odd address,
-image only in the CPU caches, blank image. Off by default (`MUNCH_PCIE_LOAD_TEST`). Results are in `\munch-pcie.log`. The chip is power-cycled and brought up
-again afterwards. The images come from the ESP (`\munch-repair\wlan-1700\wlanfw20.mbn`,
-`\munch-repair\selftest\amss20.bin`) and must not be committed.
+Does the BHI download from our firmware, without Windows. A diagnosis aid (`MUNCH_PCIE_LOAD_TEST`): set it to FALSE
+for normal use. Results are in `\munch-pcie.log`. The chip is power-cycled and brought up again afterwards. The image
+comes from the ESP (`\munch-repair\wlan-1700\wlanfw20.mbn`) and must not be committed.
 
-The same build writes `PARF_SYS_CTRL` = 0x365E like Android. The old code cleared bit 7 instead of bit 29
+The same change writes `PARF_SYS_CTRL` = 0x365E like Android. The old code cleared bit 7 instead of bit 29
 (MAC_PHY_POWERDOWN_IN_P2_D_MUX_EN).
 
-**Result (ad9f7d1):** the first four load in 329-339 ms without SMMU or AER errors. The blank image is refused with
-`EF128100` after 170 ms. So memory access, cache coherency and the Windows image are fine, and `EF128100` means the
-chip read the image but did not accept it. The Windows driver's `EF110000` was not reproduced. Not verified: whether
-the loaded code starts (the execution environment still read 0 after 100 ms).
+**First version (ad9f7d1), 512 KB each:** the Windows image, the Android image, an odd address and an image that was
+only in the CPU caches all load in 329-339 ms without SMMU or AER errors. A blank image is refused with `EF128100`
+after 170 ms. So memory access, cache coherency and the Windows image are fine, and `EF128100` means the chip read the
+image but did not accept it. Not verified: whether the loaded code starts (the execution environment still read 0
+after 100 ms).
 
 A sixth case removed the chip's SMMU entry on purpose. That froze the phone until it was reset, so the case is gone.
+
+**Windows with the same firmware minus the self-test (d247b82):** still code 10, `EF110000` after 232 ms, `DBG1`/`DBG3`
+0. The `PARF_SYS_CTRL` fix did not help.
+
+**What Windows does differently:** the driver announces 256 KB (`BHI_IMGSIZE` 0x40000), where Linux and this test
+announced 512 KB, and it logs its buffer at 0xFFE34000. The image's boot-loader segments end at file offset 0x27470, so
+256 KB may still be enough.
+
+**Second version:** 512 KB and 256 KB, each at a low address and at 0xFFE34000, then a blank 256 KB image. After a good
+download it waits up to 2 s for the execution environment to change.
+
+* 256 KB fails at the low address: the size is the cause.
+* Only 0xFFE34000 fails: that memory is the cause.
+* All four load: the cause is something else the Windows driver does (reset sequence, MSI, power saving).

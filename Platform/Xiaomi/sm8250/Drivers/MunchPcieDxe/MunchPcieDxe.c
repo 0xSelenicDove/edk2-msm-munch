@@ -46,8 +46,8 @@
 // and restores the endpoint when it is on.
 #define MUNCH_PCIE_BAR_PROBE FALSE
 
-// Load the chip's firmware from here, without Windows (MunchPcieSelfTest.c).  A diagnosis aid, off by default.
-#define MUNCH_PCIE_LOAD_TEST FALSE
+// Load the chip's firmware from here, without Windows (MunchPcieSelfTest.c).  A diagnosis aid: FALSE for normal use.
+#define MUNCH_PCIE_LOAD_TEST TRUE
 
 // Seconds the boot screen is held so the log can be read.
 #define MUNCH_PCIE_HOLD_US   8000000U

@@ -2,8 +2,8 @@
   Firmware download self-test for the QCA6390, independent of Windows.
 
   The Windows driver stops at "MHIDownloadSBL: ERROR - image transfer failed", error 0xEF110000, and that
-  code is not documented.  This does the same download (BHI: address, size, doorbell, wait) with a known
-  buffer and then with a blank one, so the codes can be compared.
+  code is not documented.  The same download from here with 512 KB at a low address works.  Windows differs
+  in two ways: it announces only 256 KB, and its buffer is at 0xFFE34000.  The cases try each of them.
 
   Do not add a case that removes the chip's SMMU entry: that froze the phone until its watchdog reset it.
 
@@ -24,11 +24,11 @@
 #include "MunchPcieSmmu.h"
 
 #define WINDOWS_IMAGE           L"\\munch-repair\\wlan-1700\\wlanfw20.mbn"
-#define ANDROID_IMAGE           L"\\munch-repair\\selftest\\amss20.bin"
 
-#define LOAD_SIZE               0x80000U         // both drivers send the first 512 KB
-#define BUFFER_SIZE             (3 * LOAD_SIZE)  // room to align to 512 KB and to test an odd offset
-#define ODD_OFFSET              0x34000U         // the Windows buffer has this offset within 512 KB
+#define LOAD_SIZE               0x80000U         // Linux and Android announce 512 KB
+#define WINDOWS_LOAD_SIZE       0x40000U         // the Windows driver announces 256 KB
+#define WINDOWS_ADDRESS         0xFFE34000U      // where Windows puts the image
+#define START_TIMEOUT_MS        2000U            // for the loaded code to report in
 #define LOAD_TIMEOUT_MS         1000U
 #define PBL_TIMEOUT_MS          500U
 
@@ -81,13 +81,13 @@
 #define EXECENV_BOOT_ROM        0U
 
 typedef enum {
-  LoadClean,                                     // image written back to RAM
-  LoadCachedOnly                                 // RAM holds zeros, the image is only in the CPU caches
-} LOAD_MODE;
+  BufferLow,                                     // wherever the firmware has room
+  BufferWindows,                                 // at WINDOWS_ADDRESS
+  BufferCount
+} LOAD_BUFFER;
 
 typedef enum {
   ImageWindows,
-  ImageAndroid,
   ImageBlank,
   ImageCount
 } LOAD_IMAGE;
@@ -95,8 +95,8 @@ typedef enum {
 typedef struct {
   CONST CHAR16  *Name;
   LOAD_IMAGE    Image;
-  LOAD_MODE     Mode;
-  UINT32        Offset;
+  LOAD_BUFFER   Buffer;
+  UINT32        Size;
 } LOAD_CASE;
 
 typedef struct {
@@ -108,11 +108,11 @@ typedef struct {
 } LOAD_RESULT;
 
 STATIC CONST LOAD_CASE  mCases[] = {
-  { L"windows image",           ImageWindows, LoadClean,      0          },
-  { L"android image",           ImageAndroid, LoadClean,      0          },
-  { L"windows, odd address",    ImageWindows, LoadClean,      ODD_OFFSET },
-  { L"windows, in cache only",  ImageWindows, LoadCachedOnly, 0          },
-  { L"blank image",             ImageBlank,   LoadClean,      0          }
+  { L"512 KB, low address",         ImageWindows, BufferLow,     LOAD_SIZE         },
+  { L"256 KB, low address",         ImageWindows, BufferLow,     WINDOWS_LOAD_SIZE },
+  { L"512 KB, Windows address",     ImageWindows, BufferWindows, LOAD_SIZE         },
+  { L"256 KB, Windows address",     ImageWindows, BufferWindows, WINDOWS_LOAD_SIZE },
+  { L"blank 256 KB, low address",   ImageBlank,   BufferLow,     WINDOWS_LOAD_SIZE }
 };
 
 STATIC LOAD_RESULT  mResults[ARRAY_SIZE (mCases)];
@@ -299,18 +299,11 @@ STATIC
 VOID
 FillBuffer (
   IN UINT8        *Buffer,
-  IN CONST UINT8  *Image,
-  IN LOAD_MODE    Mode
+  IN CONST UINT8  *Image
   )
 {
-  if (Mode == LoadCachedOnly) {
-    ZeroMem (Buffer, LOAD_SIZE);
-    WriteBackInvalidateDataCacheRange (Buffer, LOAD_SIZE);
-  }
   CopyMem (Buffer, Image, LOAD_SIZE);
-  if (Mode != LoadCachedOnly) {
-    WriteBackInvalidateDataCacheRange (Buffer, LOAD_SIZE);
-  }
+  WriteBackInvalidateDataCacheRange (Buffer, LOAD_SIZE);
   MemoryFence ();
 }
 
@@ -319,6 +312,7 @@ STATIC
 LOAD_RESULT
 Download (
   IN UINT64  Address,
+  IN UINT32  Size,
   IN UINT32  Session
   )
 {
@@ -328,7 +322,7 @@ Download (
   ChipWrite (mBhi + BHI_STATUS, 0);
   ChipWrite (mBhi + BHI_IMGADDR_HIGH, (UINT32)(Address >> 32));
   ChipWrite (mBhi + BHI_IMGADDR_LOW, (UINT32)Address);
-  ChipWrite (mBhi + BHI_IMGSIZE, LOAD_SIZE);
+  ChipWrite (mBhi + BHI_IMGSIZE, Size);
   ChipWrite (mBhi + BHI_IMGTXDB, Session);
 
   Result.Ran = TRUE;
@@ -342,6 +336,26 @@ Download (
   Result.Error  = ChipRead (mBhi + BHI_ERRCODE);
   Result.Debug1 = ChipRead (mBhi + BHI_ERRDBG1);
   return Result;
+}
+
+/** After a good download the chip runs the new code, which reports itself in EXECENV. **/
+STATIC
+VOID
+LogStart (
+  VOID
+  )
+{
+  UINT32  Env;
+  UINT32  Ms;
+
+  for (Ms = 0; Ms < START_TIMEOUT_MS; Ms++) {
+    Env = ChipRead (mBhi + BHI_EXECENV);
+    if (Env != EXECENV_BOOT_ROM) {
+      break;
+    }
+    MicroSecondDelay (1000);
+  }
+  Log (L"    env %08x after %u ms, mhi status %08x\r\n", Env, Ms, ChipRead (MHI_STATUS));
 }
 
 STATIC
@@ -376,20 +390,21 @@ RunCase (
   if (!ChipReset ()) {
     return Result;
   }
-  FillBuffer (Buffer, Image, Case->Mode);
+  FillBuffer (Buffer, Image);
   PcieErrorsClear (mRpCfg);
   PcieErrorsClear (mEpCfg);
   SmmuFaultsClear ();
 
-  Result = Download ((UINT64)(UINTN)Buffer, Session);
+  Result = Download ((UINT64)(UINTN)Buffer, Case->Size, Session);
 
   Log (L"    %a after %u ms: err %08x dbg %08x %08x %08x\r\n", Verdict (&Result), Result.Ms, Result.Error,
        Result.Debug1, ChipRead (mBhi + BHI_ERRDBG2), ChipRead (mBhi + BHI_ERRDBG3));
   SmmuFaultsLog ();
   PcieErrorsLog (L"root port", mRpCfg);
   PcieErrorsLog (L"chip     ", mEpCfg);
-  MicroSecondDelay (100000);
-  Log (L"    env %08x mhi status %08x\r\n", ChipRead (mBhi + BHI_EXECENV), ChipRead (MHI_STATUS));
+  if (Result.Status == BHI_DONE) {
+    LogStart ();
+  }
   LogFlush ();
   return Result;
 }
@@ -397,7 +412,7 @@ RunCase (
 STATIC
 VOID
 RunAll (
-  IN UINT8  *Buffer,
+  IN UINT8  *Buffers[BufferCount],
   IN UINT8  *Images[ImageCount]
   )
 {
@@ -408,10 +423,28 @@ RunAll (
       Log (L"  chip is gone from the bus: stop\r\n");
       return;
     }
-    if (Images[mCases[I].Image] != NULL) {
-      mResults[I] = RunCase (&mCases[I], (UINT32)I + 1, Buffer + mCases[I].Offset, Images[mCases[I].Image]);
+    if ((Images[mCases[I].Image] != NULL) && (Buffers[mCases[I].Buffer] != NULL)) {
+      mResults[I] = RunCase (&mCases[I], (UINT32)I + 1, Buffers[mCases[I].Buffer], Images[mCases[I].Image]);
     }
   }
+}
+
+/** LOAD_SIZE bytes below (AllocateMaxAddress) or at (AllocateAddress) an address, or NULL. **/
+STATIC
+UINT8 *
+GetBuffer (
+  IN EFI_ALLOCATE_TYPE     Type,
+  IN EFI_PHYSICAL_ADDRESS  Address
+  )
+{
+  EFI_STATUS  Status;
+
+  Status = gBS->AllocatePages (Type, EfiBootServicesData, EFI_SIZE_TO_PAGES (LOAD_SIZE), &Address);
+  if (EFI_ERROR (Status)) {
+    Log (L"  no buffer at %lx: %r\r\n", Address, Status);
+    return NULL;
+  }
+  return (UINT8 *)(UINTN)Address;
 }
 
 VOID
@@ -421,22 +454,19 @@ WifiLoadSelfTest (
   IN UINT32  Bar
   )
 {
-  EFI_PHYSICAL_ADDRESS  Memory;
-  UINT8                 *Images[ImageCount];
-  UINTN                 I;
+  UINT8  *Buffers[BufferCount];
+  UINT8  *Images[ImageCount];
+  UINTN  I;
 
   Log (L"9 firmware load self-test\r\n");
   mRpCfg = RpCfg;
   mEpCfg = EpCfg;
   mBar   = Bar;
-  Memory = MAX_UINT32;
-  if (EFI_ERROR (gBS->AllocatePages (AllocateMaxAddress, EfiBootServicesData, EFI_SIZE_TO_PAGES (BUFFER_SIZE), &Memory))) {
-    Log (L"  no memory for the test\r\n");
-    return;
-  }
-  Images[ImageWindows] = ReadImage (WINDOWS_IMAGE);
-  Images[ImageAndroid] = ReadImage (ANDROID_IMAGE);
-  Images[ImageBlank]   = AllocateZeroPool (LOAD_SIZE);
+
+  Buffers[BufferWindows] = GetBuffer (AllocateAddress, WINDOWS_ADDRESS);
+  Buffers[BufferLow]     = GetBuffer (AllocateMaxAddress, MAX_UINT32);
+  Images[ImageWindows]   = ReadImage (WINDOWS_IMAGE);
+  Images[ImageBlank]     = AllocateZeroPool (LOAD_SIZE);
 
   MmioWrite32 (EpCfg + CFG_BAR0, Bar);
   MmioWrite32 (EpCfg + CFG_BAR1, 0);
@@ -445,9 +475,9 @@ WifiLoadSelfTest (
        MmioRead32 (RpCfg + CFG_COMMAND));
   LogFlush ();
 
-  RunAll ((UINT8 *)(UINTN)ALIGN_VALUE (Memory, LOAD_SIZE), Images);
+  RunAll (Buffers, Images);
 
-  // Stop the chip before its buffer is given back.
+  // Stop the chip before its buffers are given back.
   if (MmioRead32 (EpCfg) != 0xFFFFFFFFU) {
     ChipReset ();
     MmioWrite32 (EpCfg + CFG_COMMAND, 0);
@@ -459,7 +489,11 @@ WifiLoadSelfTest (
       FreePool (Images[I]);
     }
   }
-  gBS->FreePages (Memory, EFI_SIZE_TO_PAGES (BUFFER_SIZE));
+  for (I = 0; I < BufferCount; I++) {
+    if (Buffers[I] != NULL) {
+      gBS->FreePages ((EFI_PHYSICAL_ADDRESS)(UINTN)Buffers[I], EFI_SIZE_TO_PAGES (LOAD_SIZE));
+    }
+  }
   LogFlush ();
 }
 

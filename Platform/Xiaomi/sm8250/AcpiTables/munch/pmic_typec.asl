@@ -65,13 +65,8 @@ Device (PM01)
     Name (_HID, "QCOM2530")
     Name (_UID, One)
     Name (_DEP, Package () { PMIC })
-    Name (_CRS, ResourceTemplate ()
-    {
-        Interrupt (ResourceConsumer, Level, ActiveHigh, Shared, ,, )
-        {
-            0x00000201
-        }
-    })
+    // Its interrupt, 0x201, now belongs to GED0 (power_button.asl).  If Qualcomm's PMIC drivers
+    // are ever installed, move the interrupt back here and use an ACPI0011 button device.
 
     Method (_DSM, 4, NotSerialized)
     {

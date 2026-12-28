@@ -25,7 +25,7 @@ DefinitionBlock("DSDT.AML", "DSDT", 0x02, "QCOMM ", "SDM850 ", 3)
 		//
         // Buttons
 		//
-        // Include("cust_arraybutton.asl")
+        Include("power_button.asl")
 
         //
         // Bluetooth

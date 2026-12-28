@@ -104,6 +104,7 @@ Windows raises 0xA0 with `0xBEEF, 0x8003, <PSCI function>, <return value>` when 
 - In `System.evtx` all 10 logged 0xA0 restarts have `ConnectedStandbyInProgress = 1`; no 0x101, 0x7E or 0x50 restart has it. Two kernel dumps taken with the screen on show that no platform state was ever entered, so the first attempt in standby is the crash.
 - Change: D4 and DRIPS are disabled in munch's `Pep_lpi.asl`. The cores still sleep one by one; standby uses more battery than real deep sleep would. Tested on the phone (2026-12-28, build `f96d1cd`): two standby periods, 6 min 25 s and 19 min 36 s, both ended normally (Kernel-Power 506 then 507) with no crash. Battery use in standby was not measured.
 - Waking works with a USB mouse only. The DSDT has no power button device, and touch does not wake the phone.
+- Power button (NOT YET TESTED on the phone): `power_button.asl` adds one without Qualcomm's PMIC drivers, which are not installed. Windows' inbox Generic Event Device (`ACPI0013`) takes the PMIC interrupt (GSIV 0x201) and notifies a standard `PNP0C0C` button. The logic passed against a simulated PMIC with `acpiexec`; whether Windows starts the event device and wakes from standby on it needs the phone.
 - Not done: using `0xC200`. It should be accepted, but the SoC would then really power down, and nothing here sets up the wake-up path.
 - The other SM8250 devices in this repository have the same table.
 

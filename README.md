@@ -161,6 +161,8 @@ bcdedit /store BCD /set {default} bootstatuspolicy IgnoreAllFailures
 | **Bluetooth** | 🟡 **Research** | Same QCA6390 over UART; the Windows driver depends on the PEP |
 | **Battery level / charging in Windows** | 🟢 **Working (new)** | Standard ACPI battery and charger (`battery.asl`) that read the I2C fuel gauge directly; Windows' inbox driver is enough. Tested on one phone. The level is the gauge's own, so it can be a few points below Android's smoothed number. The icon follows the charger through its interrupts. No 67 W fast charging: that needs Xiaomi's charge pump software |
 | **Cellular** | 🔴 **Hard** | External SDX55 modem over PCIe/MHI; Windows' cellular stack expects an integrated modem. Use a USB tether or Ethernet adapter meanwhile |
+| **NFC** | 🟠 **Looks possible** | NXP chip on a normal I2C bus, and Windows has the NFC protocol built in, so a small driver of our own may be enough. Not started or tested. See [the investigation](docs/fingerprint-nfc-investigation.md#nfc) |
+| **Fingerprint reader** | 🔴 **Not supported** | The FPC or Goodix sensor in the power button appears to be read only by a closed vendor app in the phone's secure world (TrustZone). Our own driver would mean reverse engineering that app, so it is not planned. Use a PIN or password; the power button itself works. See [the investigation](docs/fingerprint-nfc-investigation.md#fingerprint) |
 | **GPU / Audio / Sensors / Camera** | ⚪ **Not started** | Need ACPI nodes and drivers that are not present yet |
 
 ### How USB host was made to work

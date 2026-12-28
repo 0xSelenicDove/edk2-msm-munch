@@ -21,6 +21,8 @@
 | 蓝牙 | 🟡 研究中 | 同一颗 QCA6390，走 UART；Windows 驱动依赖 PEP |
 | Windows 电量 / 充电显示 | 🟢 可用（新） | 标准 ACPI 电池与充电器（`battery.asl`），直接读取 I2C 电量计，使用 Windows 自带驱动即可。仅在一台手机上测试。显示的是电量计原始电量，可能比 Android 低几个百分点。插拔充电器时图标会随之更新。不支持 67 W 快充（需要小米的电荷泵软件） |
 | 蜂窝网络 | 🔴 困难 | 外置 SDX55 基带（PCIe/MHI），暂时请用 USB 共享网络或网线 |
+| NFC | 🟠 有望实现 | NXP 芯片，接在普通 I2C 总线上；Windows 自带 NFC 协议支持，自行编写一个小驱动可能就够了。尚未开始，也未测试。详见[调查记录（英文）](docs/fingerprint-nfc-investigation.md#nfc) |
+| 指纹识别 | 🔴 不支持 | 电源键内的 FPC 或 Goodix 传感器看来只能由手机安全区（TrustZone）中的厂商闭源程序读取。自行编写驱动需要逆向该程序，因此暂无计划。请使用 PIN 或密码；电源键本身可正常使用。详见[调查记录（英文）](docs/fingerprint-nfc-investigation.md#fingerprint) |
 | GPU / 音频 / 传感器 / 摄像头 | ⚪ 未开始 | 需要 ACPI 节点和驱动 |
 
 ## 安装

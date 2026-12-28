@@ -19,7 +19,7 @@
 | 日期和时间 | 🟢 可用 | `MunchClockDxe` 读取 PMIC RTC 计数器加上 ESP 上的偏移文件；`tools/windows/munch-clock-sync.ps1` 在 Windows 中保持偏移最新 |
 | Wi-Fi | 🟢 可用（新） | QCA6390（PCIe）。固件 `MunchPcieDxe` + ACPI + 高通驱动 1.0.1700（需手动安装，见下文）。仅在一台手机上测试过：5 GHz、Wi-Fi 6、WPA2-Enterprise；短时间睡眠后可正常使用；长时间使用、长时间睡眠和速度尚未测试 |
 | 蓝牙 | 🟡 研究中 | 同一颗 QCA6390，走 UART；Windows 驱动依赖 PEP |
-| Windows 电量 / 充电显示 | 🟠 计划中 | 电量计是外置 I2C 芯片，Windows 暂无驱动 |
+| Windows 电量 / 充电显示 | 🟢 可用（新） | 标准 ACPI 电池与充电器（`battery.asl`），直接读取 I2C 电量计，使用 Windows 自带驱动即可。仅在一台手机上测试。显示的是电量计原始电量，可能比 Android 低几个百分点；充电图标的变化可能稍有延迟 |
 | 蜂窝网络 | 🔴 困难 | 外置 SDX55 基带（PCIe/MHI），暂时请用 USB 共享网络或网线 |
 | GPU / 音频 / 传感器 / 摄像头 | ⚪ 未开始 | 需要 ACPI 节点和驱动 |
 
@@ -78,7 +78,7 @@
 这是一个单人维护、只有一台测试机的项目。如果你有 POCO F4 / Redmi K40S，即使不会写代码也能帮上忙：
 
 * **试用并反馈**：提交一份[设备测试报告](https://github.com/0xSelenicDove/edk2-msm-munch/issues/new?template=device-test-report.yml)（机型、内存版本、国行/国际版、固件版本、哪些能用）。
-* **认领任务**：[带 `help wanted` 标签的 Issue](https://github.com/0xSelenicDove/edk2-msm-munch/labels/help%20wanted)，例如电量计驱动、蓝牙、触摸边缘校准、音频。
+* **认领任务**：[带 `help wanted` 标签的 Issue](https://github.com/0xSelenicDove/edk2-msm-munch/labels/help%20wanted)，例如蓝牙、触摸边缘校准、音频。
 * 开发和测试流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。固件由 GitHub Actions 构建，不需要本地 EDK2 工具链。
 
 ## 致谢

@@ -66,6 +66,9 @@ If you do nothing, Windows starts after the splash.
 
 ## 🚀 Install
 
+> [!WARNING]
+> Flashing carries risk, so back up `boot_a` first. UEFI goes only into **slot B** and Android stays in **slot A**, so you can switch back if something goes wrong.
+
 The easiest way is **[woa-installer](https://github.com/0xSelenicDove/woa-installer)**, a Windows/macOS app (or Python CLI) that does the whole dual-boot flow for you over USB. It was tested end to end on munch: it installs Windows, runs the UEFI installer against the other slot and boots it, and Windows reaches the desktop unattended.
 
 **You need:** an unlocked bootloader, Magisk root (grant the `adb shell` user superuser), USB debugging on, a **Windows 11 ARM64 ISO**, and `uefi-installer-munch.zip` from [Releases](https://github.com/0xSelenicDove/edk2-msm-munch/releases) (or point the installer at this repo and it downloads the latest zip).
@@ -78,13 +81,12 @@ The easiest way is **[woa-installer](https://github.com/0xSelenicDove/woa-instal
 
 Command line equivalent: `python3 woa_installer.py --iso Win11_ARM64.iso --repo 0xSelenicDove/edk2-msm-munch`.
 
+If the phone gets stuck: hold **Power + Volume Down** for 10–15 seconds to enter fastboot, then run `fastboot set_active a` and `fastboot reboot` to return to Android.
+
 > [!NOTE]
 > At the very last shutdown/restart step Windows shows an `INTERNAL_POWER_ERROR` blue screen (known firmware issue). Hold the power button to restart; the install is fine. If the first boot of Windows setup ever fails, reinstall rather than retrying.
 >
 > A short press of the power button puts Windows to sleep and wakes it again; a USB mouse also wakes it, touch does not. Keep the button set to **Sleep** in Windows, not **Shut down**. This is light standby, not deep sleep, so the battery drains faster than in Android's sleep.
-
-> [!IMPORTANT]
-> Use the **installer ZIP**. The plain `boot-munch.img` is boot header v1 and the bootloader rejects it; stock `boot` is header v3.
 
 <details>
 <summary>Manual install (A/B slot dual boot)</summary>
@@ -148,19 +150,20 @@ bcdedit /store BCD /set {default} bootstatuspolicy IgnoreAllFailures
 | Component | Status | Details |
 | :--- | :--- | :--- |
 | **UEFI firmware / boot** | 🟢 **Working** | Boots, mounts ESP + NTFS, starts Windows |
-| **Windows desktop** | 🟢 **Working** | Reaches the desktop (display only) |
 | **Boot menu + buttons** | 🟢 **Working** | Volume Up/Down + Power via `MunchButtonsDxe`; Android ⇄ Windows via A/B slots |
 | **Display (GOP framebuffer)** | 🟢 **Working** | 1080 × 2400 framebuffer at `0x9c000000` |
 | **UFS Storage** | 🟢 **Working** | `ufs.asl` |
-| **USB-C host (mouse/keyboard)** | 🟢 **Working** | Firmware brings the controller up in host mode; Windows uses the inbox xHCI driver (`PNP0D10`). The phone's port is USB 2.0 hardware |
-| **USB-C power (VBUS/OTG)** | 🟢 **Working** | `MunchOtgDxe` enables the PM8150B OTG boost |
+| **USB-C host (mouse/keyboard/USB network adapter)** | 🟢 **Working** | Firmware brings the controller up in host mode; Windows uses the inbox xHCI driver (`PNP0D10`). The phone's port is USB 2.0 hardware |
+| **USB-C power (VBUS/OTG)** | 🟢 **Working** | `MunchOtgDxe` enables the PM8150B OTG boost. In Windows, `battery.asl` then turns it on for a USB device and off for a charger or an empty port, so both can be plugged in at any time. Known limit: a hub that gets its own power **after** it was connected to the phone does not charge the phone. Power the hub first, then connect it (or reconnect it) |
 | **USB-C device mode / role switching** | 🔴 **Not working** | Needs the Type-C manager and a real PEP (see below) |
 | **Touchscreen** | 🟢 **Working** | FocalTech FTS on SPI (QUP SE4). Firmware `MunchTouchDxe` + ACPI `MFTS0001` + Windows driver `munchfts` (VHF touchscreen). The outermost ~25 px at the top edge are hard to reach; no sleep/resume support yet |
 | **Date and time** | 🟢 **Working** | `MunchClockDxe` sets the clock from the PMIC RTC counter plus an offset kept on the ESP (`\EFI\munch\clock.txt`); `tools/windows/munch-clock-sync.ps1` keeps that offset current from Windows |
 | **Wi-Fi** | 🟢 **Working (new)** | QCA6390 on PCIe. Firmware `MunchPcieDxe` + ACPI + Qualcomm's driver 1.0.1700, installed by hand. Tested on one phone: 5 GHz, Wi-Fi 6, WPA2-Enterprise. It works after a short sleep. Long use, long sleep and speed are untested; see [Wi-Fi](#wifi) for the known gaps |
 | **Bluetooth** | 🟡 **Research** | Same QCA6390 over UART; the Windows driver depends on the PEP |
-| **Battery level / charging in Windows** | 🟢 **Working (new)** | Standard ACPI battery and charger (`battery.asl`) that read the I2C fuel gauge directly; Windows' inbox driver is enough. Tested on one phone. The level is the gauge's own, so it can be a few points below Android's smoothed number. Windows polls for changes, so the charger icon can lag a little |
-| **Cellular** | 🔴 **Hard** | External SDX55 modem over PCIe/MHI; Windows' cellular stack expects an integrated modem. Use a USB tether or Ethernet adapter meanwhile |
+| **Battery level / charging in Windows** | 🟢 **Working (new)** | Standard ACPI battery and charger (`battery.asl`) that read the I2C fuel gauge directly; Windows' inbox driver is enough. Tested on one phone. The level is the gauge's own, so it can be a few points below Android's smoothed number. The icon follows the charger through its interrupts. No 67 W fast charging: that needs Xiaomi's charge pump software |
+| **Cellular** | 🔴 **Not supported** | External SDX55 modem over PCIe/MHI; Windows' cellular stack expects an integrated modem. Use a USB tether or Ethernet adapter meanwhile |
+| **NFC** | 🟠 **Looks possible** | NXP chip on a normal I2C bus, and Windows has the NFC protocol built in, so a small driver of our own may be enough. Not started or tested. See [the investigation](docs/fingerprint-nfc-investigation.md#nfc) |
+| **Fingerprint reader** | 🔴 **Not supported** | The FPC or Goodix sensor in the power button appears to be read only by a closed vendor app in the phone's secure world (TrustZone). Our own driver would mean reverse engineering that app, so it is not planned. Use a PIN or password; the power button itself works. See [the investigation](docs/fingerprint-nfc-investigation.md#fingerprint) |
 | **GPU / Audio / Sensors / Camera** | ⚪ **Not started** | Need ACPI nodes and drivers that are not present yet |
 
 ### How USB host was made to work
@@ -213,8 +216,8 @@ See [docs/touch-usb-investigation.md](docs/touch-usb-investigation.md) for the i
 
 This port is a one-person effort on one phone, and every piece so far (USB host, touch, clock, Wi-Fi) came from reading the Linux device tree and writing a small firmware driver plus a Windows driver. If you have a POCO F4 / Redmi K40S, you can help even without coding:
 
-* **Try it and report back.** Open a [device test report](https://github.com/0xSelenicDove/edk2-msm-munch/issues/new?template=device-test-report.yml): which phone variant, which build, what worked and what did not.
-* **Pick an open piece:** Bluetooth in Windows, touch edge calibration and sleep/resume, the shutdown `INTERNAL_POWER_ERROR`, audio. Issues labelled `help wanted` say where to start.
+* **Try it and report back.** Open a [device test report](https://github.com/0xSelenicDove/edk2-msm-munch/issues/new?template=device-test-report.yml): which phone variant (RAM size, China or global model), which build, what worked and what did not.
+* **Pick an open piece:** Bluetooth in Windows, touch edge calibration and sleep/resume, the shutdown `INTERNAL_POWER_ERROR`, audio. Issues labelled [`help wanted`](https://github.com/0xSelenicDove/edk2-msm-munch/labels/help%20wanted) say where to start.
 * See [CONTRIBUTING.md](CONTRIBUTING.md) for how builds, device testing and the A/B slot flow work. CI builds the firmware, so you do not need a local EDK2 toolchain.
 * Related project: [woa-installer](https://github.com/0xSelenicDove/woa-installer), the one-click dual-boot installer.
 

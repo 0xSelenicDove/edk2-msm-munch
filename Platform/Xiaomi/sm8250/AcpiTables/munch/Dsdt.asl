@@ -27,6 +27,9 @@ DefinitionBlock("DSDT.AML", "DSDT", 0x02, "QCOMM ", "SDM850 ", 3)
 		//
         Include("power_button.asl")
 
+        // Battery level (I2C fuel gauge) and charger state.  Uses the helpers in power_button.asl.
+        Include("battery.asl")
+
         //
         // Bluetooth
         //

@@ -5,6 +5,7 @@ FILE FREEFORM = 7E374E25-8E01-4FEE-87F2-390C23C606CD {
   SECTION RAW = Silicon/Qualcomm/sm8250/AcpiTables/Facp.aml
   SECTION RAW = Silicon/Qualcomm/sm8250/AcpiTables/Gtdt.aml
   SECTION RAW = Silicon/Qualcomm/sm8250/AcpiTables/bgrt.aml
+  SECTION RAW = Platform/Xiaomi/sm8250/AcpiTables/munch/Mcfg.aml
   SECTION UI = "AcpiTables"
 }
 
@@ -31,6 +32,9 @@ INF Platform/Xiaomi/sm8250/Drivers/MunchUsbDxe/MunchUsbDxe.inf
 
 // Touch bring-up probe (read-only).
 INF Platform/Xiaomi/sm8250/Drivers/MunchTouchDxe/MunchTouchDxe.inf
+
+// PCIe RC0 bring-up experiment: power the QCA6390, train the link, print its PCI ID (see MunchPcieDxe.c).
+INF Platform/Xiaomi/sm8250/Drivers/MunchPcieDxe/MunchPcieDxe.inf
 
 // Real date/time from the PMIC RTC counter plus an offset kept on the ESP.
 INF Platform/Xiaomi/sm8250/Drivers/MunchClockDxe/MunchClockDxe.inf

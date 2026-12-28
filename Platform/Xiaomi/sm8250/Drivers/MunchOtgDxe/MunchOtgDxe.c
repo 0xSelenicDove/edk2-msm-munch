@@ -7,6 +7,11 @@
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiLib.h>
 
+#ifdef MUNCH_QUIET_BOOT
+// Still checked by the compiler, but nothing is shown at startup.
+#define Print(...)  do { if (FALSE) { (Print) (__VA_ARGS__); } } while (0)
+#endif
+
 #define PMIC_ARB_CORE_BASE        0x0C440000U
 #define PMIC_ARB_CHNLS_BASE       0x0C600000U
 #define PMIC_ARB_OBSERVER_BASE    0x0E600000U

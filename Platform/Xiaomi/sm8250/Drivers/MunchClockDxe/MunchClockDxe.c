@@ -36,6 +36,11 @@
 #include <Library/UefiLib.h>
 #include <Library/UefiRuntimeServicesTableLib.h>
 
+#ifdef MUNCH_QUIET_BOOT
+// Still checked by the compiler, but nothing is shown at startup.
+#define Print(...)  do { if (FALSE) { (Print) (__VA_ARGS__); } } while (0)
+#endif
+
 // ---- PMIC arbiter (SPMI), read only --------------------------------------------------
 #define PMIC_ARB_CORE_BASE        0x0C440000U
 #define PMIC_ARB_CONFIG_BASE      0x0C40A000U

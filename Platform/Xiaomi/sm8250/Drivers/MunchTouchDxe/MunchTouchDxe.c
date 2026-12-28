@@ -1017,7 +1017,7 @@ MunchTouchReadyToBoot (
            Raw[0], Raw[1], Raw[2], Raw[3], Raw[4], Raw[5], Raw[6], Raw[7], Raw[8], Raw[9], S1);
     Print (L"  Touch chip ID: NOT READ (%r) m_irq %08x\r\n", S1, SE_READ (GENI_M_IRQ_STATUS));
   } else {
-    Print (L"MunchTouch: chip ID %02x %02x\r\n", Id1, Id2);
+    TPrint (L"MunchTouch: chip ID %02x %02x\r\n", Id1, Id2);
   }
 
   MicroSecondDelay (MUNCH_TOUCH_VERBOSE ? 20000000 : 1000000);

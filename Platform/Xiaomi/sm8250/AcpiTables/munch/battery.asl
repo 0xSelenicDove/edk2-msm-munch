@@ -28,8 +28,8 @@ Device (ADP1)
     // The same for the USB-C port, and the channel that may write to the power path.
     Name (CH15, Ones)
     Name (WR11, Ones)
-    // One once the port has reported something attached.
-    Name (SEEN, Zero)
+    // One once the port can detect both chargers and USB devices.
+    Name (DUAL, Zero)
     // Last state given to Windows.
     Name (LAST, Zero)
 
@@ -67,7 +67,16 @@ Device (ADP1)
         // Bits 0-2: disabled, sink only, source only.  Bit 4: try sink first.
         If (\_SB.GED0.TAPD != Ones)
         {
-            \_SB.GED0.SPBT (\_SB.GED0.TAPD, 0x44, 0x17, 0x10)
+            // The firmware's 5 V is already on, which the port takes for a voltage error: it would
+            // not detect anything until the next restart.  So start again without it, unless a
+            // charger is supplying power.
+            If ((USBP () == Zero) && (WR11 != Ones))
+            {
+                \_SB.GED0.SPBT (WR11, 0x40, One, Zero)
+                \_SB.GED0.SPBT (\_SB.GED0.TAPD, 0x44, 0x17, One)
+                Sleep (50)
+            }
+            DUAL = \_SB.GED0.SPBT (\_SB.GED0.TAPD, 0x44, 0x17, 0x10)
         }
         OTGC ()
     }
@@ -94,11 +103,10 @@ Device (ADP1)
         {
             If (Local2 & 0x20)
             {
-                SEEN = One
                 // Source status (0x1508), bits 2-4: a device that wants power.
                 Local1 = ((Local3 & 0x40) && (CRD (CH15, 0x08) & 0x1C))
             }
-            ElseIf (SEEN)
+            ElseIf (DUAL)
             {
                 Local1 = Zero
             }

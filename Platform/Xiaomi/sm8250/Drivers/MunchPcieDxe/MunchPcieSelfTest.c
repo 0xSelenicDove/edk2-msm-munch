@@ -2,13 +2,14 @@
   Firmware download self-test for the QCA6390, independent of Windows.
 
   The Windows driver stops at "MHIDownloadSBL: ERROR - image transfer failed", error 0xEF110000, and that
-  code is not documented.  The same download from here works, also with Windows' size (256 KB) and address
-  (0xFFE34000).  The driver resets the chip right before the download, so what is left are the settings a chip
-  reset keeps: message interrupts and the PCIe packet size.  The cases try them, and a damaged image.
+  code is not documented.  The same download from here works, also with Windows' size (256 KB), address
+  (0xFFE34000) and message interrupts, and the loaded code then starts.  The cases repeat the driver's own reset
+  steps and timing, and look for the kind of wrong image that gives the driver's error code.
 
   Do not add a case that removes the chip's SMMU entry: that froze the phone until its watchdog reset it.
 
-  Sequences: mainline Linux ath11k_pci_sw_reset (ath11k/pci.c) and mhi_fw_load_bhi (bus/mhi/host/boot.c).
+  Sequences: mainline Linux ath11k_pci_sw_reset (ath11k/pci.c) and mhi_fw_load_bhi (bus/mhi/host/boot.c), and the
+  register writes of the Windows driver 1.0.1700 with the timing of its own trace.
   The images are read from the ESP and are not part of this repository.
 **/
 
@@ -29,7 +30,12 @@
 #define LOAD_SIZE               0x80000U         // the buffer holds what Linux would announce
 #define WINDOWS_LOAD_SIZE       0x40000U         // the Windows driver announces 256 KB
 #define WINDOWS_ADDRESS         0xFFE34000U      // where Windows puts the image
-#define DAMAGE_OFFSET           0x10000U         // inside the first code segment of the boot loader
+
+// Where the image can be damaged.  It is not signed: a table of SHA-256 hashes covers every segment.
+#define DAMAGE_NONE             0xFFFFFFFFU
+#define DAMAGE_ELF_HEADER       0x20U            // section table offset: unused, but covered by a hash
+#define DAMAGE_HASH_HEADER      0x1004U          // version of the hash table
+#define FIRST_PAGE              0x1000U
 #define START_TIMEOUT_MS        1000U            // for the loaded code to report in
 #define LOAD_TIMEOUT_MS         1000U
 #define PBL_TIMEOUT_MS          500U
@@ -41,11 +47,7 @@
 #define CMD_INTX_OFF            BIT10
 #define CFG_BAR0                0x10U
 #define CFG_BAR1                0x14U
-#define CFG_DEVCAP              0x74U            // PCIe capability is at 0x70 in both devices
-#define DEVCAP_PAYLOAD_MASK     0x7U
-#define CFG_DEVCTL_STATUS       0x78U
-#define DEVCTL_PAYLOAD_SHIFT    5
-#define DEVCTL_PAYLOAD_MASK     0xE0U
+#define CFG_DEVCTL_STATUS       0x78U            // PCIe capability is at 0x70 in both devices
 #define DEVSTATUS_ERRORS        0x000F0000U
 #define CFG_EXT_CAP             0x100U
 #define EXT_CAP_AER             0x0001U
@@ -67,10 +69,9 @@
 #define GICD_CLRSPI_NSR         0x48U
 #define GICD_ISPENDR            0x200U
 #define GICD_ICPENDR            0x280U
-#define MSI_TARGET              0x17A10040U      // the same in Windows and Android
+#define MSI_TARGET              0x17A10040U
 #define MSI_COUNT               16U
-#define MSI_BASE_WINDOWS        832U             // what our MADT makes Windows use
-#define MSI_BASE_ANDROID        800U             // what the device tree reserves for this PCIe link
+#define MSI_BASE                832U             // what our MADT makes Windows use
 
 // Chip registers.  Offsets from 0x80000 up go through a 512 KB window.
 #define CHIP_WINDOW_SELECT      0x310CU
@@ -78,6 +79,8 @@
 #define CHIP_WINDOW_START       0x80000U
 #define CHIP_WINDOW_MASK        0x7FFFFU
 #define CHIP_GLOBAL_RESET       0x3008U
+#define CHIP_PRE_ARES_TIMER     0x01E40270U
+#define CHIP_PRE_ARES_MHI_RESET BIT31
 #define CHIP_HOT_RST            0x01E402BCU
 #define CHIP_HOT_RST_VAL        0x10U
 #define CHIP_INT_ALL_CLEAR      0x01E08228U
@@ -85,6 +88,7 @@
 #define CHIP_VDD4BLOW           0x4U
 #define CHIP_COOKIE             0x01F80500U
 #define CHIP_WARM_SW_ENTRY      0x01F80504U
+#define CHIP_DEBUG_2            0x01F80508U      // cleared by the Windows driver, purpose unknown
 #define CHIP_RESET_CAUSE        0x01F8060CU
 #define MHI_BHIOFF              0x28U
 #define MHI_CTRL                0x38U
@@ -105,19 +109,21 @@
 #define BHI_ERRDBG3             0x3CU
 #define BHI_STATUS_SHIFT        30
 #define BHI_DONE                2U
+#define BHIE_CLEAR_START        0x184U           // the Windows driver clears seven registers from here on
+#define BHIE_CLEAR_COUNT        7U
 #define EXECENV_BOOT_ROM        0U
 
 typedef enum {
-  ImageWindows,
-  ImageDamaged,                                  // one byte of the boot loader's code is wrong
-  ImageCount
-} LOAD_IMAGE;
+  ResetLinux,                                    // waits until the boot ROM reports in
+  ResetDriver,                                   // the Windows driver's steps and waits
+  ResetDriverNoWait                              // the same, but rings the doorbell right after the last reset
+} RESET_STEPS;
 
 typedef struct {
   CONST CHAR16  *Name;
-  LOAD_IMAGE    Image;
-  UINT32        MsiBase;                         // first interrupt number, 0: message interrupts off
-  BOOLEAN       BigPackets;                      // largest payload both ends support
+  RESET_STEPS   Reset;
+  UINT32        Damage;                          // offset of a byte to flip, or DAMAGE_NONE
+  UINT32        Keep;                            // this many bytes of the image, zeros after them
 } LOAD_CASE;
 
 typedef struct {
@@ -125,24 +131,29 @@ typedef struct {
   UINT32   Status;
   UINT32   Error;
   UINT32   Debug1;
+  UINT32   IntVec;                               // what the chip held before the download
   UINT32   Ms;
 } LOAD_RESULT;
 
 STATIC CONST LOAD_CASE  mCases[] = {
-  { L"as before",                   ImageWindows, 0,                FALSE },
-  { L"interrupts as in Windows",    ImageWindows, MSI_BASE_WINDOWS, FALSE },
-  { L"interrupts as in Android",    ImageWindows, MSI_BASE_ANDROID, FALSE },
-  { L"Windows ints, big packets",   ImageWindows, MSI_BASE_WINDOWS, TRUE  },
-  { L"damaged image",               ImageDamaged, 0,                FALSE }
+  { L"driver's reset steps",      ResetDriver,       DAMAGE_NONE,        LOAD_SIZE  },
+  { L"driver's steps, no wait",   ResetDriverNoWait, DAMAGE_NONE,        LOAD_SIZE  },
+  { L"damaged file header",       ResetLinux,        DAMAGE_ELF_HEADER,  LOAD_SIZE  },
+  { L"damaged hash table",        ResetLinux,        DAMAGE_HASH_HEADER, LOAD_SIZE  },
+  { L"only the first 4 KB",       ResetLinux,        DAMAGE_NONE,        FIRST_PAGE }
 };
+
+// Registers the Windows driver sets to 0 before it resets the chip, in its order
+STATIC CONST UINT16  mDriverClears[] = {
+  0x58, 0x60, 0x68, 0x70, 0x10, 0x5C, 0x58, 0x64, 0x60, 0x6C, 0x68, 0x84, 0x9C, 0x80, 0x98, 0x8C, 0xA4, 0x88, 0xA0
+};
+STATIC CONST UINT16  mDriverClearsLast[] = { 0x360, 0x368, 0x394, 0x39C };
 
 STATIC LOAD_RESULT  mResults[ARRAY_SIZE (mCases)];
 STATIC UINT32       mBar;
 STATIC UINT32       mBhi;
 STATIC UINT32       mRpCfg;
 STATIC UINT32       mEpCfg;
-STATIC UINT32       mRpPayload;                  // payload size codes before the test
-STATIC UINT32       mEpPayload;
 
 STATIC
 UINT32
@@ -219,6 +230,60 @@ ChipReset (
   }
   Log (L"    reset: no boot rom, env %08x mhi status %08x\r\n", Env, ChipRead (MHI_STATUS));
   return FALSE;
+}
+
+/** The Windows driver clears these twice: before the reset and after it. **/
+STATIC
+VOID
+DriverClearDebug (
+  VOID
+  )
+{
+  ChipRead (CHIP_COOKIE);
+  ChipRead (CHIP_WARM_SW_ENTRY);
+  ChipWrite (CHIP_WARM_SW_ENTRY, 0);
+  MicroSecondDelay (10000);
+  ChipRead (CHIP_WARM_SW_ENTRY);
+  ChipWrite (CHIP_DEBUG_2, 0);
+  ChipRead (CHIP_RESET_CAUSE);
+}
+
+/** What the Windows driver does right before a download: no check that the boot ROM is ready. **/
+STATIC
+VOID
+ChipResetLikeDriver (
+  IN BOOLEAN  Wait
+  )
+{
+  UINT32  Reset;
+  UINTN   I;
+
+  ChipWrite (CHIP_PRE_ARES_TIMER, ChipRead (CHIP_PRE_ARES_TIMER) | CHIP_PRE_ARES_MHI_RESET);
+  for (I = 0; I < BHIE_CLEAR_COUNT; I++) {
+    ChipWrite (mBhi + BHIE_CLEAR_START + (UINT32)I * 4, 0);
+  }
+  for (I = 0; I < ARRAY_SIZE (mDriverClears); I++) {
+    ChipWrite (mDriverClears[I], 0);
+  }
+  DriverClearDebug ();
+  for (I = 0; I < ARRAY_SIZE (mDriverClearsLast); I++) {
+    ChipWrite (mDriverClearsLast[I], 0);
+  }
+
+  Reset = ChipRead (CHIP_GLOBAL_RESET);
+  ChipWrite (CHIP_GLOBAL_RESET, Reset | BIT0);
+  MicroSecondDelay (50000);
+  ChipWrite (CHIP_GLOBAL_RESET, Reset & ~(UINT32)BIT0);
+  MicroSecondDelay (20000);
+  ChipRead (CHIP_GLOBAL_RESET);
+
+  ChipRead (MHI_STATUS);
+  ChipWrite (MHI_CTRL, MHI_CTRL_RESET);
+  if (Wait) {
+    MicroSecondDelay (10000);
+    DriverClearDebug ();
+    ChipRead (mBhi + BHI_EXECENV);
+  }
 }
 
 /** Offset of the Advanced Error Reporting capability, 0 if there is none. **/
@@ -370,44 +435,6 @@ MsiSetup (
 
 STATIC
 VOID
-PayloadSet (
-  IN UINT32  Cfg,
-  IN UINT32  Payload
-  )
-{
-  UINT32  Control;
-
-  // Status bits in the upper half are cleared by writing ones: write zeros.
-  Control = MmioRead32 (Cfg + CFG_DEVCTL_STATUS) & 0xFFFFU & ~DEVCTL_PAYLOAD_MASK;
-  MmioWrite32 (Cfg + CFG_DEVCTL_STATUS, Control | (Payload << DEVCTL_PAYLOAD_SHIFT));
-}
-
-STATIC
-UINT32
-PayloadGet (
-  IN UINT32  Cfg
-  )
-{
-  return (MmioRead32 (Cfg + CFG_DEVCTL_STATUS) & DEVCTL_PAYLOAD_MASK) >> DEVCTL_PAYLOAD_SHIFT;
-}
-
-/** Largest payload size code both ends support. **/
-STATIC
-UINT32
-PayloadMax (
-  VOID
-  )
-{
-  UINT32  Root;
-  UINT32  Chip;
-
-  Root = MmioRead32 (mRpCfg + CFG_DEVCAP) & DEVCAP_PAYLOAD_MASK;
-  Chip = MmioRead32 (mEpCfg + CFG_DEVCAP) & DEVCAP_PAYLOAD_MASK;
-  return (Root < Chip) ? Root : Chip;
-}
-
-STATIC
-VOID
 LogLink (
   VOID
   )
@@ -420,16 +447,21 @@ LogLink (
 STATIC
 VOID
 FillBuffer (
-  IN UINT8        *Buffer,
-  IN CONST UINT8  *Image
+  IN UINT8            *Buffer,
+  IN CONST UINT8      *Image,
+  IN CONST LOAD_CASE  *Case
   )
 {
-  CopyMem (Buffer, Image, LOAD_SIZE);
+  ZeroMem (Buffer, LOAD_SIZE);
+  CopyMem (Buffer, Image, Case->Keep);
+  if (Case->Damage != DAMAGE_NONE) {
+    Buffer[Case->Damage] ^= 0xFFU;
+  }
   WriteBackInvalidateDataCacheRange (Buffer, LOAD_SIZE);
   MemoryFence ();
 }
 
-/** Ring the doorbell and wait for the boot ROM's verdict. **/
+/** Ring the doorbell and wait for the boot ROM's verdict.  Same register order as the Windows driver. **/
 STATIC
 LOAD_RESULT
 Download (
@@ -440,7 +472,7 @@ Download (
 {
   LOAD_RESULT  Result;
 
-  ChipWrite (mBhi + BHI_INTVEC, 0);
+  Result.IntVec = ChipRead (mBhi + BHI_INTVEC);  // the driver never writes it
   ChipWrite (mBhi + BHI_STATUS, 0);
   ChipWrite (mBhi + BHI_IMGADDR_HIGH, (UINT32)(Address >> 32));
   ChipWrite (mBhi + BHI_IMGADDR_LOW, (UINT32)Address);
@@ -513,30 +545,30 @@ RunCase (
   if (!ChipReset ()) {
     return Result;
   }
-  FillBuffer (Buffer, Image);
-  PayloadSet (mRpCfg, Case->BigPackets ? PayloadMax () : mRpPayload);
-  PayloadSet (mEpCfg, Case->BigPackets ? PayloadMax () : mEpPayload);
-  MsiSetup (Case->MsiBase);
+  FillBuffer (Buffer, Image, Case);
+  MsiSetup (MSI_BASE);
   LogLink ();
   PcieErrorsClear (mRpCfg);
   PcieErrorsClear (mEpCfg);
   SmmuFaultsClear ();
+  LogFlush ();
+  if (Case->Reset != ResetLinux) {
+    ChipResetLikeDriver (Case->Reset == ResetDriver);
+  }
 
   Result = Download ((UINT64)(UINTN)Buffer, WINDOWS_LOAD_SIZE, Session);
 
-  Log (L"    %a after %u ms: err %08x dbg %08x %08x %08x\r\n", Verdict (&Result), Result.Ms, Result.Error,
-       Result.Debug1, ChipRead (mBhi + BHI_ERRDBG2), ChipRead (mBhi + BHI_ERRDBG3));
+  Log (L"    %a after %u ms: err %08x dbg %08x %08x %08x intvec %08x\r\n", Verdict (&Result), Result.Ms,
+       Result.Error, Result.Debug1, ChipRead (mBhi + BHI_ERRDBG2), ChipRead (mBhi + BHI_ERRDBG3), Result.IntVec);
   SmmuFaultsLog ();
   PcieErrorsLog (L"root port", mRpCfg);
   PcieErrorsLog (L"chip     ", mEpCfg);
   if (Result.Status == BHI_DONE) {
     LogStart ();
   }
-  if (Case->MsiBase != 0) {
-    Log (L"    interrupts arrived: %04x\r\n", MsiPending (Case->MsiBase));
-    MsiSetup (0);
-    MsiClear (Case->MsiBase);
-  }
+  Log (L"    interrupts arrived: %04x\r\n", MsiPending (MSI_BASE));
+  MsiSetup (0);
+  MsiClear (MSI_BASE);
   LogFlush ();
   return Result;
 }
@@ -544,8 +576,8 @@ RunCase (
 STATIC
 VOID
 RunAll (
-  IN UINT8  *Buffer,
-  IN UINT8  *Images[ImageCount]
+  IN UINT8        *Buffer,
+  IN CONST UINT8  *Image
   )
 {
   UINTN  I;
@@ -555,9 +587,7 @@ RunAll (
       Log (L"  chip is gone from the bus: stop\r\n");
       return;
     }
-    if (Images[mCases[I].Image] != NULL) {
-      mResults[I] = RunCase (&mCases[I], (UINT32)I + 1, Buffer, Images[mCases[I].Image]);
-    }
+    mResults[I] = RunCase (&mCases[I], (UINT32)I + 1, Buffer, Image);
   }
 }
 
@@ -587,39 +617,33 @@ WifiLoadSelfTest (
   )
 {
   UINT8  *Buffer;
-  UINT8  *Images[ImageCount];
-  UINTN  I;
+  UINT8  *Image;
 
   Log (L"9 firmware load self-test\r\n");
-  mRpCfg     = RpCfg;
-  mEpCfg     = EpCfg;
-  mBar       = Bar;
-  mRpPayload = PayloadGet (RpCfg);
-  mEpPayload = PayloadGet (EpCfg);
+  mRpCfg = RpCfg;
+  mEpCfg = EpCfg;
+  mBar   = Bar;
 
+  Image = ReadImage (WINDOWS_IMAGE);
+  if (Image == NULL) {
+    return;
+  }
   Buffer = GetBuffer (AllocateAddress, WINDOWS_ADDRESS);
   if (Buffer == NULL) {
     Buffer = GetBuffer (AllocateMaxAddress, MAX_UINT32);
   }
   if (Buffer == NULL) {
+    FreePool (Image);
     return;
   }
-  Images[ImageWindows] = ReadImage (WINDOWS_IMAGE);
-  Images[ImageDamaged] = (Images[ImageWindows] != NULL) ? AllocateCopyPool (LOAD_SIZE, Images[ImageWindows]) : NULL;
-  if (Images[ImageDamaged] != NULL) {
-    Images[ImageDamaged][DAMAGE_OFFSET] ^= 0xFFU;
-  }
-
   MmioWrite32 (EpCfg + CFG_BAR0, Bar);
   MmioWrite32 (EpCfg + CFG_BAR1, 0);
   MmioWrite32 (EpCfg + CFG_COMMAND, CMD_MEMORY | CMD_BUS_MASTER | CMD_INTX_OFF);
   Log (L"  bar0 %08x cmd %08x rp cmd %08x\r\n", MmioRead32 (EpCfg + CFG_BAR0), MmioRead32 (EpCfg + CFG_COMMAND),
        MmioRead32 (RpCfg + CFG_COMMAND));
-  Log (L"  devcap rp %08x chip %08x\r\n", MmioRead32 (RpCfg + CFG_DEVCAP), MmioRead32 (EpCfg + CFG_DEVCAP));
   LogFlush ();
 
-  RunAll (Buffer, Images);
-  PayloadSet (RpCfg, mRpPayload);
+  RunAll (Buffer, Image);
 
   // Stop the chip before its buffer is given back.
   if (MmioRead32 (EpCfg) != 0xFFFFFFFFU) {
@@ -628,11 +652,7 @@ WifiLoadSelfTest (
     MmioWrite32 (EpCfg + CFG_BAR0, 0);
   }
   MicroSecondDelay (10000);
-  for (I = 0; I < ImageCount; I++) {
-    if (Images[I] != NULL) {
-      FreePool (Images[I]);
-    }
-  }
+  FreePool (Image);
   gBS->FreePages ((EFI_PHYSICAL_ADDRESS)(UINTN)Buffer, EFI_SIZE_TO_PAGES (LOAD_SIZE));
   LogFlush ();
 }

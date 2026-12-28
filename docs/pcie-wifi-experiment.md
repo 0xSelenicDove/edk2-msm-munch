@@ -221,3 +221,23 @@ the GIC, then turns MSI off, clears them and restores the payload size.
 * Only the larger payload fails: packet size is the cause.
 * The damaged image gives `EF110000` with `DBG` 0: in Windows the chip receives wrong contents.
 * None of these: look at the host side in Windows (configuration registers, memory attributes, `_CCA`).
+
+**Result of the third version (8a51691):** with MSI on, the loaded code starts: the execution environment changes to 1
+(SBL) at once, MHI status reads 0x101 and message 0 becomes pending in the GIC. This works with base 832 and with 800,
+so the wrong base in the MADT does not block the download. With MSI off the code loads but never reports in. The root
+port only supports 128-byte payloads, so the larger-payload case tested nothing. One wrong byte in a code segment gives
+`EF0A0104` after 372 ms with `DBG1`/`DBG3` set, which is not the error Windows gets.
+
+**What the Windows driver does before the download** (1.0.1700, disassembly plus the times in its trace): it clears the
+MHI and BHIe registers, holds the SOC global reset for 50 ms, waits 20 ms, writes the MHI reset, and rings the doorbell
+20 ms later. It never writes `BHI_INTVEC` and does not check that the boot ROM is ready (an execution environment of 0
+looks the same either way). `DBG1`/`DBG3` normally repeat the image address and size, but read 0 in Windows. An early
+doorbell could explain that, but the run without SMMU setup used the same driver and did show the address.
+
+**Fourth version:** 256 KB at 0xFFE34000 with MSI on: the driver's own steps and waits, the same without the last wait,
+a damaged file header, a damaged hash table header, and only the first 4 KB of the image. The image has no signature,
+only SHA-256 hashes, so a wrong part should give an error of its own.
+
+* The driver's steps fail with `EF110000`: the sequence or timing is the cause.
+* Only the version without the wait does: the boot ROM is not ready when Windows rings the doorbell.
+* A damaged image does: in Windows the chip reads wrong contents, and the case tells which part.

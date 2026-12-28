@@ -22,6 +22,7 @@ static int  mFailed, mMapped, mFilled[BufferCount], mOutcome, mDownloads, mRunni
 static int  mStalled, mChipOnce, mCleared74, mPulses, mSessions[8], mUsed[8], mBusyWait[8];
 static unsigned int mLowRails, mRestorable;            // supplies that are low, and how many of them can be restored
 static int  mForbidden, mBadBhi, mCycles, mCycleResult, mCycleFixes, mWindowsBreaks;
+static int  mFaultBlocks, mTired, mClears;            // as suspected: a recorded fault blocks, and a failed chip stays bad
 static int  mDumps, mRestores, mFixes;
 static char mLog[200000];
 static size_t mLength, mFlushed;
@@ -54,6 +55,7 @@ CHIP_CYCLE_RESULT ChipPowerCycle(void)
     mChip[1] = 0x00100000U; mChip[4] = 4; mChip[0x44 / 4] = 8; mChip[0x78 / 4] = 0x00002810U; mChip[0x80 / 4] = 0x10120000U;
     memset(mLow, 0, sizeof(mLow)); mLow[0x28 / 4] = BHI; mLow[0x3008 / 4] = 4;
     if (mCycleFixes) { mOutcome = Loads; }
+    mTired = 0;
     return ChipCycleDone;
 }
 
@@ -67,7 +69,11 @@ static void Tick(U64 Us)
     }
     if (mDoorbell != 0 && mNow - mDoorbell >= LOAD_US) {
         mDoorbell = 0;
-        if (mOutcome == Loads) {
+        if (mFaultBlocks && (mTired || mSmmu[(BANK + 0x58) / 4] != 0)) {
+            mLow[(BHI + 0x2C) / 4] = 0xFFFFFFFFU;
+            mLow[(BHI + 0x30) / 4] = mTired ? 0xEF110000U : 0xEF128100U;
+            mTired = 1;
+        } else if (mOutcome == Loads) {
             mLow[(BHI + 0x2C) / 4] = 0x80000000U | mLow[(BHI + 0x18) / 4];
             mLow[(BHI + 0x28) / 4] = 1;
             mRunning = 1;
@@ -109,7 +115,7 @@ static U32 *Register(LOAD_REGION Region, U32 Offset, int Write)
         return &mPort[Offset / 4];
     }
     if (Region == RegionSmmu) {
-        CHECK(!Write);
+        CHECK(!Write || (Offset == BANK + 0x58 && mCycles == 1 && mCycleResult == ChipCycleDone && (mChip[1] & 6) == 0));
         return &mSmmu[Offset / 4];
     }
     Dead = 0xFFFFFFFFU;
@@ -155,6 +161,12 @@ void LoadWrite(LOAD_REGION Region, U32 Offset, U32 Value)
     U32 *Target = Register(Region, Offset, 1);
     U32  Old = *Target;
 
+    if (Region == RegionSmmu) {
+        CHECK(mFlushed == mLength);
+        mClears++;
+        *Target = Old & ~Value;
+        return;
+    }
     if (Region == RegionRootPort || Region == RegionChip) {
         if (Region == RegionChip && mCycles == 1 && mCycleResult == ChipCycleDone && Offset != 4 && Offset != 0x44 &&
             Offset != 0x10 && Offset != 0x14) {   // Windows' settings, written back
@@ -218,6 +230,7 @@ static void Reset(void)
     mNow = 5000000; mDoorbell = mLoseLinkAt = 0; mLength = mFlushed = 0; mLog[0] = 0;
     mMapped = mDownloads = mRunning = mMapFails = mFillFails = mBarStuck = mStalled = mChipOnce = mCleared74 = mPulses = 0;
     mOutcome = Loads; mLowRails = mRestorable = 0; mDumps = mRestores = mFixes = 0;
+    mFaultBlocks = mTired = mClears = 0;
     mForbidden = mBadBhi = mCycles = mCycleFixes = mWindowsBreaks = 0; mCycleResult = ChipCycleDone;
     mGcc[0x6B004 / 4] = 0xF8282000U; mGcc[0x6B014 / 4] = mGcc[0x6B01C / 4] = 0x220;
     mPort[0] = 0x010B17CBU; mPort[1] = 0x00100407U; mPort[6] = 0x00010100U; mPort[8] = 0x63F06030U;
@@ -257,6 +270,7 @@ static void TestLikeWindows(void)
     mOutcome = LikeWindows;
     CHECK(LoadRun() == 1);
     CHECK(mDownloads == 4 && Has("result 1: FAILED") && Has("status ffffffff err ef110000") && Has("result 3: FAILED"));
+    CHECK(mClears == 0 && Has("result 5: not run"));
     CHECK(mCycles == 1 && Has("result 4: FAILED") && Has("config 080: Windows 10120040, fresh 10120000"));
     CHECK(mChip[0x80 / 4] == 0x10120040U && mChip[0x54 / 4] == 0x17A10040U);
     CheckRestored(0x400, 0x63F00004U, 8, 8);
@@ -267,6 +281,15 @@ static void TestCycleHelps(void)
     CHECK(LoadRun() == 1);
     CHECK(mDownloads == 5 && mCycles == 1 && Has("result 4: LOADED") && Has("result 5: LOADED") && mSessions[5] == 5);
     CheckRestored(0x400, 0x63F00004U, 0xB, 8);
+}
+static void TestOldFaultBlocks(void)
+{
+    mFaultBlocks = mTired = 1; mSmmu[(BANK + 0x58) / 4] = 2; mSmmu[(BANK + 0x60) / 4] = 0xFB403000U;
+    CHECK(LoadRun() == 1);
+    CHECK(mDownloads == 5 && mClears == 1 && mSmmu[(BANK + 0x58) / 4] == 0);
+    CHECK(Has("result 3: FAILED") && Has("old memory fault: 00000002 at fb403000") && Has("memory fault is now: 00000000"));
+    CHECK(Has("result 4: LOADED") && Has("result 5: LOADED") && !Has("result 5: not run"));
+    CheckRestored(0x400, 0x63F00004U, 8, 8);
 }
 static void TestWindowsSettingsBreakIt(void)
 {
@@ -367,7 +390,7 @@ static void TestBadBhi(void)
 int main(void)
 {
     static void (*const Tests[])(void) = {
-        TestLoads, TestLikeWindows, TestCycleHelps, TestWindowsSettingsBreakIt, TestChipStaysAway, TestFirmwareTestFailed, TestCycleRefused, TestLowSupply, TestSupplyStaysLow, TestNoAnswer, TestNoPower, TestClockOff, TestNoLink, TestOtherWindow, TestOtherBuses,
+        TestLoads, TestLikeWindows, TestCycleHelps, TestOldFaultBlocks, TestWindowsSettingsBreakIt, TestChipStaysAway, TestFirmwareTestFailed, TestCycleRefused, TestLowSupply, TestSupplyStaysLow, TestNoAnswer, TestNoPower, TestClockOff, TestNoLink, TestOtherWindow, TestOtherBuses,
         TestNoEntry, TestBlockedEntry, TestTranslation, TestInUse, TestNoChip, TestMapFails, TestBarStuck,
         TestSleepingDevices, TestNoBuffer, TestLinkLostWhileLoading, TestLinkLostInReset, TestBadBhi
     };

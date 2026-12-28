@@ -17,6 +17,9 @@
 #define TICK_100NS      10000                     // 1 ms
 #define PCIE0_RESET     0x6B000                   // the only clock controller registers this driver may write
 #define PCIE0_PHY_RESET 0x6C01C
+#define SMMU_BANKS      0x80000                   // in the SMMU only the fault status of a context bank may be written
+#define SMMU_PAGE_MASK  0xFFF
+#define SMMU_CB_FSR     0x58
 #define STALL_STEP_US   25                        // the documented limit for one call is 50
 
 DRIVER_INITIALIZE DriverEntry;
@@ -33,7 +36,7 @@ static const WINDOW mWindows[RegionCount] = {
     { 0x00100000, 0x91000, PAGE_READWRITE | PAGE_NOCACHE },     // RegionGcc
     { 0x60000000, 0x2000, PAGE_READWRITE | PAGE_NOCACHE },     // RegionRootPort, and the iATU behind it
     { 0x60100000, 0x1000, PAGE_READWRITE | PAGE_NOCACHE },     // RegionChip
-    { 0x15000000, 0x100000, PAGE_READONLY | PAGE_NOCACHE },    // RegionSmmu
+    { 0x15000000, 0x100000, PAGE_READWRITE | PAGE_NOCACHE },    // RegionSmmu
     { 0x0F900000, 0x80000, PAGE_READWRITE | PAGE_NOCACHE },     // RegionPins
     { 0x18220000, 0x3000, PAGE_READWRITE | PAGE_NOCACHE },     // RegionRsc
     { 0x0C440000, 0x2000, PAGE_READONLY | PAGE_NOCACHE },      // RegionArbiter
@@ -68,6 +71,9 @@ U32 LoadRead(LOAD_REGION Region, U32 Offset)
 void LoadWrite(LOAD_REGION Region, U32 Offset, U32 Value)
 {
     if (Region == RegionGcc && Offset != PCIE0_RESET && Offset != PCIE0_PHY_RESET) {
+        return;
+    }
+    if (Region == RegionSmmu && (Offset < SMMU_BANKS || (Offset & SMMU_PAGE_MASK) != SMMU_CB_FSR)) {
         return;
     }
     if (ValidOffset(Region, Offset) && (mWindows[Region].Protection & PAGE_READWRITE) != 0) {

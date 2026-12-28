@@ -136,7 +136,7 @@ static const TEST mTests[] = {
     { "uncached buffer, sleeping while it loads", BufferUncached, 0 },
 };
 static const TEST mRestoredTest = { "after restoring the supply", BufferUncached, 1 };
-static const TEST mCycledTest = { "after switching the chip off and on", BufferUncached, 1 };
+static const TEST mCycledTest = { "after switching the chip off and on, old memory fault cleared", BufferUncached, 1 };
 static const TEST mWindowsConfigTest = { "and with the settings Windows made", BufferUncached, 1 };
 
 typedef struct {
@@ -633,6 +633,23 @@ static void RestoreConfig(void)
 }
 
 // Is the chip itself in a bad state?  Then the download works after switching the chip off and on.
+// With SCTLR.HUPCF = 0 and CFRE = 0 the SMMU may answer every read of the chip with zeros while an earlier fault is
+// still recorded.  The firmware clears old faults before each download; in Windows nobody does.  Clearing it on a chip
+// that had already failed did not help, so it is done here on a chip that was just switched on.
+static void ClearOldFault(void)
+{
+    U32 Fault = LoadRead(RegionSmmu, mBank + CB_FSR);
+
+    LoadLog("old memory fault: %08x at %08x\n", Fault, LoadRead(RegionSmmu, mBank + CB_FAR));
+    LoadFlush();
+    if (Fault == 0) {
+        return;
+    }
+    LoadWrite(RegionSmmu, mBank + CB_FSR, Fault);  // write 1 to clear
+    LoadLog("memory fault is now: %08x\n", LoadRead(RegionSmmu, mBank + CB_FSR));
+    LoadFlush();
+}
+
 static void RunCycledTests(void)
 {
     CHIP_CYCLE_RESULT Result;
@@ -672,6 +689,7 @@ static void RunCycledTests(void)
         mLost = 1;
         return;
     }
+    ClearOldFault();
     EnableChip();
     Loaded = RunTest(&mCycledTest);
     if (mLost) {
@@ -680,6 +698,8 @@ static void RunCycledTests(void)
     RestoreConfig();
     if (Loaded) {
         (void)RunTest(&mWindowsConfigTest);
+    } else {
+        LoadLog("result 5: not run, it only follows a good result 4\n");
     }
 }
 

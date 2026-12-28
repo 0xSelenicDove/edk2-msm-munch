@@ -18,7 +18,7 @@ typedef enum {
     RegionGcc,        // global clock controller: always powered, only the PCIe resets are written
     RegionRootPort,   // configuration space of the PCIe port
     RegionChip,       // configuration space of the Wi-Fi chip
-    RegionSmmu,       // apps SMMU, read only
+    RegionSmmu,       // apps SMMU, only the fault status of the chip is written
     RegionPins,       // pin controller
     RegionRsc,        // mailboxes of the power controller
     RegionArbiter,    // PMIC arbiter: which channel belongs to what, read only

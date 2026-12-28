@@ -348,3 +348,15 @@ answers, but test 5 is refused after 517 ms with a completion timeout in the chi
 memory reads get no answer. munchload therefore skipped the switching in Windows; its three normal downloads failed as
 before. Of everything the bring-up writes, the switching did not restore one thing on that path: the table from bus
 address to stream ID (PARF + 0x2000). It is now saved, written back and checked, and the log says if it was lost.
+
+**Result (22e779e): the chip's own state is not the cause.** The table really was lost in the reset; with it restored,
+test 5 loads in the firmware. In Windows the switching works too, but the download after it still fails, and in a
+different way: `EF128100` after 171 ms with the image's address and size, no AER errors. That is what a blank image
+gives in the firmware (170 ms). The first three downloads of the same run still gave `EF110000` after 232 ms. That may
+only be what a chip answers after earlier failures (not proven). If so, what was tried in Windows on a chip that had
+already failed proves little, including the clearing of the old SMMU fault.
+
+**Old fault again.** The chip's context bank holds a fault (FSR 2) in every Windows run where it was logged. With HUPCF
+and CFRE both 0 in `SCTLR`, the SMMU may answer every later read with zeros while it is recorded. munchload now clears
+it right after the switching, before the fourth download. If that loads, the fix belongs in `MunchPcieSmmu.c` (HUPCF),
+and the source of the fault is still to be found.

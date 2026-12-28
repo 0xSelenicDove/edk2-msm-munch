@@ -9,8 +9,9 @@
 // register helpers of GED0 (power_button.asl).  GED0 also takes the charger's interrupts and
 // notifies both devices below, so Windows sees the cable going in or out at once.
 //
-// The gauge and the charging settings are only read.  The one thing written is the switch of the
-// phone's own 5 V output (OTGC), which would otherwise hide a charger.
+// The gauge and the charging settings are only read.  Written are only the
+// role of the USB-C port and the switch of the phone's own 5 V output (OTGC), which would
+// otherwise hide a charger.
 //
 // Register layout: Linux gcc-sm8250.c, i2c-qcom-geni.c and Xiaomi's bq27z561_fg_munch.c.
 
@@ -59,6 +60,14 @@ Device (ADP1)
                 If ((\_SB.GED0.RD32 (0x0C40A700 + (Local1 << 2)) & 0x07) == Zero) { WR11 = Local1 }
             }
             Local1++
+        }
+
+        // TYPE_C_MODE_CFG (0x1544): the bootloader leaves the port as "charger only", which never
+        // detects a USB device.  Allow both roles, charger first, as Xiaomi's driver does.
+        // Bits 0-2: disabled, sink only, source only.  Bit 4: try sink first.
+        If (\_SB.GED0.TAPD != Ones)
+        {
+            \_SB.GED0.SPBT (\_SB.GED0.TAPD, 0x44, 0x17, 0x10)
         }
         OTGC ()
     }

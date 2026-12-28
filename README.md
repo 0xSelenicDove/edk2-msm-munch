@@ -81,7 +81,7 @@ Command line equivalent: `python3 woa_installer.py --iso Win11_ARM64.iso --repo 
 > [!NOTE]
 > At the very last shutdown/restart step Windows shows an `INTERNAL_POWER_ERROR` blue screen (known firmware issue). Hold the power button to restart; the install is fine. If the first boot of Windows setup ever fails, reinstall rather than retrying.
 >
-> The same error can appear a few minutes after the screen turns off. Until that is fixed, set the screen to never turn off in Windows' power settings.
+> After the screen turns off, only a USB mouse is known to wake the phone; the power button and touch do not. Without one, set the screen to never turn off in Windows' power settings.
 
 > [!IMPORTANT]
 > Use the **installer ZIP**. The plain `boot-munch.img` is boot header v1 and the bootloader rejects it; stock `boot` is header v3.

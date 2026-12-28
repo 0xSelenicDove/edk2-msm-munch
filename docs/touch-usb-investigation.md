@@ -102,7 +102,8 @@ Windows raises 0xA0 with `0xBEEF, 0x8003, <PSCI function>, <return value>` when 
 - All 7 saved dumps hold the rejected power state `0x4100B344` on the stack. It is the sum of our `_LPI` values: C4 `0x40000004` + D4 `0x40` + DRIPS `0xB300` + level `0x01000000`.
 - That is the SC7280/SM7325 value in mainline Linux; `Pep_lpi.asl` was copied from there. SM8250 uses `0x4100C244` (mainline, and `0xC24` in the phone's device tree).
 - In `System.evtx` all 10 logged 0xA0 restarts have `ConnectedStandbyInProgress = 1`; no 0x101, 0x7E or 0x50 restart has it. Two kernel dumps taken with the screen on show that no platform state was ever entered, so the first attempt in standby is the crash.
-- Change: D4 and DRIPS are disabled in munch's `Pep_lpi.asl`. The cores still sleep one by one; standby uses more battery than real deep sleep would. NOT YET TESTED on the phone.
+- Change: D4 and DRIPS are disabled in munch's `Pep_lpi.asl`. The cores still sleep one by one; standby uses more battery than real deep sleep would. Tested on the phone (2026-12-28, build `f96d1cd`): two standby periods, 6 min 25 s and 19 min 36 s, both ended normally (Kernel-Power 506 then 507) with no crash. Battery use in standby was not measured.
+- Waking works with a USB mouse only. The DSDT has no power button device, and touch does not wake the phone.
 - Not done: using `0xC200`. It should be accepted, but the SoC would then really power down, and nothing here sets up the wake-up path.
 - The other SM8250 devices in this repository have the same table.
 

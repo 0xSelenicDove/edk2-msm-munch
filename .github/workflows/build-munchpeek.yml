@@ -1,4 +1,4 @@
-name: Build munchpeek (Windows PCIe diagnosis driver)
+name: Build munchpeek and munchload (Windows Wi-Fi diagnosis drivers)
 
 on:
   workflow_dispatch:
@@ -6,51 +6,60 @@ on:
     branches: [feat/munch-pcie]
     paths:
       - "windows/munchpeek/**"
+      - "windows/munchload/**"
       - ".github/workflows/build-munchpeek.yml"
 
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - { tool: munchpeek, core: peekcore, define: PEEK_HOST_TEST }
+          - { tool: munchload, core: loadcore, define: LOAD_HOST_TEST }
     steps:
       - uses: actions/checkout@v4
-      - name: Test the read rules
-        working-directory: windows/munchpeek
+      - name: Test the rules
+        working-directory: windows/${{ matrix.tool }}
         run: |
-          cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -DPEEK_HOST_TEST -o /tmp/t test_peekcore.c peekcore.c
+          cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -D${{ matrix.define }} -o /tmp/t test_${{ matrix.core }}.c ${{ matrix.core }}.c
           /tmp/t
 
   build:
     needs: test
     runs-on: windows-2022
+    strategy:
+      matrix:
+        tool: [munchpeek, munchload]
     steps:
       - uses: actions/checkout@v4
 
       - name: Restore WDK / SDK NuGet packages
-        working-directory: windows/munchpeek
+        working-directory: windows/${{ matrix.tool }}
         run: |
           Copy-Item ..\munchfts\Directory.Build.props .
           nuget restore ..\munchfts\packages.config -PackagesDirectory .\packages\
 
-      - name: Build munchpeek.sys (ARM64)
-        working-directory: windows/munchpeek
+      - name: Build ${{ matrix.tool }}.sys (ARM64)
+        working-directory: windows/${{ matrix.tool }}
         shell: cmd
         run: |
           call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvarsall.bat" x64
-          msbuild munchpeek.vcxproj /p:Configuration=Release /p:Platform=ARM64 /v:m /m /nologo
+          msbuild ${{ matrix.tool }}.vcxproj /p:Configuration=Release /p:Platform=ARM64 /v:m /m /nologo
 
       - name: Test-sign
-        working-directory: windows/munchpeek
+        working-directory: windows/${{ matrix.tool }}
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path out | Out-Null
-          $sys = Get-ChildItem -Recurse -Filter munchpeek.sys | Select-Object -First 1
-          Copy-Item $sys.FullName out\munchpeek.sys
-          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=munchpeek test" -CertStoreLocation Cert:\CurrentUser\My
-          Set-AuthenticodeSignature -FilePath out\munchpeek.sys -Certificate $cert -HashAlgorithm SHA256 | Out-Null
-          if (-not (Get-AuthenticodeSignature out\munchpeek.sys).SignerCertificate) { throw "not signed" }
-          Get-FileHash out\munchpeek.sys
+          $sys = Get-ChildItem -Recurse -Filter ${{ matrix.tool }}.sys | Select-Object -First 1
+          Copy-Item $sys.FullName out\${{ matrix.tool }}.sys
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=${{ matrix.tool }} test" -CertStoreLocation Cert:\CurrentUser\My
+          Set-AuthenticodeSignature -FilePath out\${{ matrix.tool }}.sys -Certificate $cert -HashAlgorithm SHA256 | Out-Null
+          if (-not (Get-AuthenticodeSignature out\${{ matrix.tool }}.sys).SignerCertificate) { throw "not signed" }
+          Get-FileHash out\${{ matrix.tool }}.sys
 
       - uses: actions/upload-artifact@v4
         with:
-          name: munchpeek-arm64
-          path: windows/munchpeek/out/
+          name: ${{ matrix.tool }}-arm64
+          path: windows/${{ matrix.tool }}/out/

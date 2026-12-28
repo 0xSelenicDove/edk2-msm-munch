@@ -300,3 +300,12 @@ reset in between that clears the first. The driver also sets four registers of t
 
 The self-test now runs three times per start: control, with that reset sequence, and with the PHY registers as well. It
 logs the registers before and after. The test at the OS handover is off (`MUNCH_PCIE_HANDOVER_TEST`).
+
+**Result (bac02b2): loads in all three runs.** Control, the driver's reset sequence, and the sequence with the PHY
+registers (defaults 00, 00, 52, 19; the log confirms the new values) all take 339 ms. The driver's writes to the chip
+are not the cause.
+
+**Next: the same download inside Windows, without the Qualcomm driver.** `windows/munchload` runs the sequence of the
+self-test's control case while the Wi-Fi device is disabled: with an uncached buffer, with a cached one, and with the
+processor sleeping while it waits. If it loads, the cause is in how the Qualcomm driver works; if it fails, it is in the
+state Windows puts the phone in. It checks power, link, SMMU and the root port first and stops if anything differs.

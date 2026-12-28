@@ -11,8 +11,8 @@
 #define TICK_US    1000
 
 static U32  mGcc[0x91000 / 4], mParf[0x3000 / 4], mRp[0x400], mChipCfg[0x400], mSmmu[0x100000 / 4];
-static U64  mNow, mOnUs, mPowerLostUs, mLinkLostUs, mStallUs;
-static int  mFails, mChipReads, mHostReads, mAlwaysOn, mMemoryBad;
+static U64  mNow, mOnUs, mPowerLostUs, mLinkLostUs, mStallUs, mNewFaultUs;
+static int  mFails, mChipReads, mHostReads, mAlwaysOn, mMemoryBad, mWrites;
 static char mLog[1 << 20];
 static size_t mLen;
 
@@ -55,6 +55,15 @@ U32 PeekRead(PEEK_REGION Region, U32 Offset)
     }
 }
 
+void PeekClearFault(U32 Offset, U32 Value)
+{
+    CHECK(Powered());
+    CHECK(Offset == 0xC9058);
+    CHECK(mOnUs == 0 || mNow < mOnUs);            // before the driver starts
+    mWrites++;
+    mSmmu[Offset / 4] &= ~Value;                  // write 1 to clear
+}
+
 int PeekCompareMemory(PEEK_MEMORY *Result)
 {
     memset(Result, 0, sizeof(*Result));
@@ -84,8 +93,8 @@ static void Reset(void)
 {
     memset(mGcc, 0, sizeof(mGcc)); memset(mParf, 0, sizeof(mParf)); memset(mRp, 0, sizeof(mRp));
     memset(mChipCfg, 0, sizeof(mChipCfg)); memset(mSmmu, 0, sizeof(mSmmu)); memset(mLog, 0, sizeof(mLog));
-    mLen = 0; mNow = 1000000; mChipReads = mHostReads = mAlwaysOn = mMemoryBad = 0;
-    mOnUs = mNow + 3000000; mPowerLostUs = mLinkLostUs = mStallUs = 0;
+    mLen = 0; mNow = 1000000; mChipReads = mHostReads = mAlwaysOn = mMemoryBad = mWrites = 0;
+    mOnUs = mNow + 3000000; mPowerLostUs = mLinkLostUs = mStallUs = mNewFaultUs = 0;
     mGcc[GDSCR / 4] = 0xF8282000; mGcc[0x6B014 / 4] = 0x80000002;      // idle, hardware gated
     mRp[0] = 0x010B17CB; mRp[1] = 0x00100006; mRp[0x80 / 4] = 0xB0120040;
     mChipCfg[0] = 0x110117CB; mChipCfg[1] = 0x00100000; mChipCfg[0x78 / 4] = 0x2810;
@@ -115,6 +124,9 @@ static int Run(void)
         if (mPowerLostUs != 0 && mNow >= mPowerLostUs) {
             mGcc[GDSCR / 4] &= 0x7FFFFFFFU;
         }
+        if (mNewFaultUs != 0 && mNow >= mNewFaultUs) {
+            mSmmu[0xC9058 / 4] = 2;
+        }
         if (mLinkLostUs != 0 && mNow >= mLinkLostUs) {
             mRp[0x80 / 4] &= ~0x20000000U;
         }
@@ -132,8 +144,16 @@ int main(void)
     CHECK(Logged("chip 078 = 00002810") && Logged("smmu c9000 = 0a1f0000") && !Logged("skipped"));
     CHECK(!Logged("NO entry") && !Logged("table is full") && !Logged("LOST"));
 
-    Reset(); mGcc[GDSCR / 4] = 0; Run();          // no power at all: only GCC may be read
-    CHECK(mHostReads == 0 && Logged("did not restart"));
+    CHECK(mWrites == 0 && Logged("no old fault"));
+
+    Reset(); mSmmu[0xC9058 / 4] = 2; Run();       // an old fault: cleared once
+    CHECK(mWrites == 1 && Logged("clearing old fault 00000002") && Logged("fault status is now 00000000"));
+
+    Reset(); mSmmu[0xC9058 / 4] = 2; mNewFaultUs = mOnUs + 500000; Run();        // a new one is only logged
+    CHECK(mWrites == 1 && Logged("smmu c9058 00000000 -> 00000002"));
+
+    Reset(); mGcc[GDSCR / 4] = 0; mSmmu[0xC9058 / 4] = 2; Run();          // no power at all: only GCC may be read
+    CHECK(mHostReads == 0 && mWrites == 0 && Logged("did not restart"));
 
     Reset(); mGcc[0x6B024 / 4] = 0x80000000U; Run();                   // one clock off
     CHECK(mHostReads == 0);
@@ -151,18 +171,18 @@ int main(void)
     Reset(); mStallUs = 1700000; Run();           // the thread is held up past two snapshots
     CHECK(Logged("chip snapshot skipped"));
 
-    Reset(); mSmmu[(0x800 + 85 * 4) / 4] = 0; Run();                   // access entry is gone
-    CHECK(Logged("NO entry"));
+    Reset(); mSmmu[(0x800 + 85 * 4) / 4] = 0; mSmmu[0xC9058 / 4] = 2; Run();   // entry is gone
+    CHECK(Logged("NO entry") && mWrites == 0);
 
     Reset(); mMemoryBad = 1; Run();
     CHECK(Logged("memory: 3 words differ, first 0c000"));
 
-    Reset(); mSmmu[(0xC00 + 85 * 4) / 4] = 0x100FF; Run();             // plain bypass: no context bank
-    CHECK(!Logged("smmu c9000"));
+    Reset(); mSmmu[(0xC00 + 85 * 4) / 4] = 0x100FF; mSmmu[0xC9058 / 4] = 2; Run();   // no context bank
+    CHECK(!Logged("smmu c9000") && mWrites == 0);
 
     Reset(); mAlwaysOn = 1; mOnUs = 0; Run();     // never seen off: no snapshots at unknown moments
     CHECK(Logged("did not restart") && !Logged("configuration space"));
 
-    printf(mFails ? "FAILED\n" : "all 11 scenarios pass\n");
+    printf(mFails ? "FAILED\n" : "all 13 scenarios pass\n");
     return mFails != 0;
 }

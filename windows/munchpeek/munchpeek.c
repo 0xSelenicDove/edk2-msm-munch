@@ -3,7 +3,7 @@
  *
  * A diagnosis aid for docs/pcie-wifi-experiment.md, not part of a normal installation.  It is started by hand,
  * watches for a few seconds, writes C:\munch-peek\munch-peek.log and does nothing more until it is stopped.
- * Every register block is mapped read-only.
+ * Every register block is mapped read-only.  The one write, PeekClearFault, maps its page only for that moment.
  */
 #include <ntifs.h>                                // ntddk.h plus ZwFlushBuffersFile
 #include <ntstrsafe.h>
@@ -50,6 +50,25 @@ U32 PeekRead(PEEK_REGION Region, U32 Offset)
         return 0xFFFFFFFF;
     }
     return READ_REGISTER_ULONG((PULONG)(mMapped[Region] + Offset));
+}
+
+void PeekClearFault(U32 Offset, U32 Value)
+{
+    PHYSICAL_ADDRESS Address;
+    PUCHAR           Page;
+
+    if ((Offset & 3) != 0 || Offset > mWindows[RegionSmmu].Size - 4) {
+        PeekLog("bad fault register %x\n", Offset);
+        return;
+    }
+    Address.QuadPart = mWindows[RegionSmmu].Address + (Offset & ~(PAGE_SIZE - 1));
+    Page = MmMapIoSpaceEx(Address, PAGE_SIZE, PAGE_READWRITE | PAGE_NOCACHE);
+    if (Page == NULL) {
+        PeekLog("cannot map the fault register\n");
+        return;
+    }
+    WRITE_REGISTER_ULONG((PULONG)(Page + (Offset & (PAGE_SIZE - 1))), Value);
+    MmUnmapIoSpace(Page, PAGE_SIZE);
 }
 
 void PeekLog(const char *Format, ...)

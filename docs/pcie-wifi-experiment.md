@@ -263,7 +263,16 @@ reports the same link settings as the firmware test: Gen2 x1, 128-byte payload, 
 **Deep idle is not the cause either.** With Windows limited to the lightest CPU sleep state (C3 time 55 % -> 0 %) the
 driver fails in the same way. It also busy-waits during the download, so the platform could not sleep then anyway.
 
-**Next: measure inside Windows (`windows/munchpeek`).** A read-only kernel driver, started by hand just before the
+**Next: measure inside Windows (`windows/munchpeek`).** A kernel driver, started by hand just before the
 Wi-Fi device is restarted. It logs every change in the root port's configuration space, the PARF, the PCIe power and
 clocks, the SMMU entry and its fault registers, compares RAM at 0xFFE34000 with the firmware file, and takes snapshots
 of the chip's configuration space between the driver's attempts. It writes `C:\munch-peek\munch-peek.log`.
+
+**First run of munchpeek.** During all three failing attempts RAM held the correct image (as the CPU sees it), power,
+clocks and the SMMU entries did not change, the link stayed in L0 and neither side logged a PCIe error. One thing
+differs from the firmware test: the chip's SMMU context bank already held a fault before the attempts began (FSR 2, a
+read at 0xFB460000), and it stayed there. The firmware test ends with FSR 0 and clears old faults before each run.
+
+**Idea under test:** our SCTLR value has HUPCF = 0, so the SMMU may refuse every later access of the chip until that
+fault is cleared. munchpeek now clears it once, before the Wi-Fi device is restarted, and logs whether a new one
+appears. This is its only write. Where the read at 0xFB460000 comes from is not known.

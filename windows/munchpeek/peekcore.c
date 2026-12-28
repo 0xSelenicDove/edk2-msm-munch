@@ -1,5 +1,6 @@
 /*
- * munchpeek core.  Reads only.
+ * munchpeek core.  Reads only, with one exception: a fault that is already recorded for the Wi-Fi chip is cleared
+ * once, before its driver starts (see ClearOldFault).
  *
  * Order of the checks matters: reading an unpowered or unclocked block can freeze the phone.
  *   1. GCC (always on) says whether the PCIe controller has power and clocks.
@@ -35,6 +36,9 @@
 #define STREAM_WIFI         0x1C01U
 #define S2CR_TYPE(v)        (((v) >> 16) & 3U)
 #define NO_ENTRY            0xFFFFFFFFU
+#define CB_FSR              0x58U                 // context bank: fault status, address, syndrome
+#define CB_FAR              0x60U
+#define CB_FSYNR0           0x68U
 
 #define MAX_ITEMS           220U
 #define MAX_CHANGES         40U                   // per register
@@ -178,6 +182,22 @@ static U32 FindWifiEntry(void)
     return Found;
 }
 
+// With SCTLR.HUPCF = 0 the SMMU may refuse every access of the chip while an earlier fault is still recorded.  The
+// firmware self-test clears old faults before it runs; in Windows nothing does.  Writing the value back clears it.
+static void ClearOldFault(U32 Bank)
+{
+    U32 Fault = PeekRead(RegionSmmu, Bank + CB_FSR);
+
+    if (Fault == 0) {
+        PeekLog("no old fault to clear\n");
+        return;
+    }
+    PeekLog("clearing old fault %08x\n", Fault);
+    PeekFlush();
+    PeekClearFault(Bank + CB_FSR, Fault);
+    PeekLog("fault status is now %08x\n", PeekRead(RegionSmmu, Bank + CB_FSR));
+}
+
 static void AddSmmuItems(void)
 {
     U32 Entry;
@@ -202,9 +222,10 @@ static void AddSmmuItems(void)
     Shift = ((Id1 & 0x80000000U) != 0) ? 16 : 12;
     Bank = ((1U << (((Id1 >> 28) & 7U) + 1)) + (S2cr & 0xFFU)) << Shift;
     AddItem(RegionSmmu, Bank);                    // SCTLR
-    AddItem(RegionSmmu, Bank + 0x58);             // fault status, address, syndrome
-    AddItem(RegionSmmu, Bank + 0x60);
-    AddItem(RegionSmmu, Bank + 0x68);
+    AddItem(RegionSmmu, Bank + CB_FSR);
+    AddItem(RegionSmmu, Bank + CB_FAR);
+    AddItem(RegionSmmu, Bank + CB_FSYNR0);
+    ClearOldFault(Bank);
 }
 
 // First look at everything on the phone's side of the link.  Flushed step by step: if one of them freezes the

@@ -33,6 +33,7 @@ typedef struct {
 
 // ---- provided by the platform (munchpeek.c or the test)
 U32  PeekRead(PEEK_REGION Region, U32 Offset);
+void PeekClearFault(U32 Offset, U32 Value);       // the only write: an SMMU fault status register
 int  PeekCompareMemory(PEEK_MEMORY *Result);      // 0: could not compare
 void PeekLog(const char *Format, ...);
 void PeekFlush(void);                             // make the log so far survive a freeze

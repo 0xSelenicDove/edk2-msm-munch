@@ -128,6 +128,7 @@
 #define NCI_HEADER_LEN        3U
 #define NCI_MAX_PACKET        (NCI_HEADER_LEN + 255U)
 #define NCI_ANSWER_MS         200U
+#define NCI_MAX_EXTRA         4U             // unasked notifications to skip
 #define NCI_RESET_NTF_MS      100U
 #define NCI_MT_RESPONSE       0x40U          // byte 0 of a CORE response
 #define NCI_MT_NOTIFICATION   0x60U          // byte 0 of a CORE notification
@@ -474,6 +475,25 @@ NciRead (
   return Len;
 }
 
+/** Read packets until a response arrives, skipping notifications.  Returns its length, 0 if none. **/
+STATIC
+UINTN
+NciReadResponse (
+  OUT UINT8  *Packet
+  )
+{
+  UINT32  Extra;
+  UINTN   Len;
+
+  for (Extra = 0; Extra <= NCI_MAX_EXTRA; Extra++) {
+    Len = NciRead (Packet, NCI_ANSWER_MS);
+    if ((Len == 0) || (Packet[0] == NCI_MT_RESPONSE)) {
+      return Len;
+    }
+  }
+  return 0;
+}
+
 /** NXP puts chip, ROM and firmware version in the last four bytes of its identification. **/
 STATIC
 VOID
@@ -503,13 +523,20 @@ NciHello (
   STATIC CONST UINT8  Init2[] = { 0x20, NCI_OID_INIT, 0x02, 0x00, 0x00 };
   STATIC UINT8        Packet[NCI_MAX_PACKET];
   UINTN               Len;
+  UINT32              Extra;
   BOOLEAN             Nci1;
+
+  // Some NXP chips announce themselves right after power-up: take that out of the way first.
+  for (Extra = 0; (Extra < NCI_MAX_EXTRA) && (PinInput (PIN_IRQ) != 0); Extra++) {
+    NfcLog ("  data before the reset:\r\n");
+    NciRead (Packet, 0);
+  }
 
   NfcLogHex ("tx", Reset, sizeof (Reset));
   if (EFI_ERROR (I2cWrite (Reset, sizeof (Reset)))) {
     return FALSE;
   }
-  Len = NciRead (Packet, NCI_ANSWER_MS);
+  Len = NciReadResponse (Packet);
   if ((Len <= NCI_HEADER_LEN) || (Packet[0] != NCI_MT_RESPONSE) || (Packet[1] != NCI_OID_RESET)) {
     return FALSE;
   }
@@ -526,7 +553,7 @@ NciHello (
 
   NfcLogHex ("tx", Nci1 ? Init1 : Init2, Nci1 ? sizeof (Init1) : sizeof (Init2));
   if (!EFI_ERROR (I2cWrite (Nci1 ? Init1 : Init2, Nci1 ? sizeof (Init1) : sizeof (Init2)))) {
-    Len = NciRead (Packet, NCI_ANSWER_MS);
+    Len = NciReadResponse (Packet);
     if ((Len > NCI_HEADER_LEN) && (Packet[0] == NCI_MT_RESPONSE) && (Packet[1] == NCI_OID_INIT)) {
       NfcLog ("  init answered, status %02x\r\n", Packet[3]);
       if (Nci1) {

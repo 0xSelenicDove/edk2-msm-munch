@@ -26,6 +26,7 @@
 #include "MunchPcieSelfTest.h"
 #include "MunchPcieSmmu.h"
 #include "MunchPowerDump.h"
+#include "MunchChipCycle.h"
 
 #define WINDOWS_IMAGE           L"\\munch-repair\\wlan-1700\\wlanfw20.mbn"
 
@@ -47,6 +48,11 @@
 #define CFG_BAR1                0x14U
 #define CFG_LINK_CONTROL        0x80U
 #define LINK_COMMON_CLOCK       BIT6
+#define CFG_POWER               0x44U
+#define POWER_MASK              0x7FFFU          // without the PME status, cleared by writing 1
+#define POWER_D3                0x3U
+#define SLEEP_US                1000000U
+#define WAKE_US                 20000U
 #define CFG_DEVCTL_STATUS       0x78U            // PCIe capability is at 0x70 in both devices
 #define DRIVER_HOT_RST_US       100000U          // the Windows driver waits this long after CHIP_HOT_RST
 #define DEVSTATUS_ERRORS        0x000F0000U
@@ -164,7 +170,11 @@ STATIC CONST UINT16  mDriverClears[] = {
 };
 STATIC CONST UINT16  mDriverClearsLast[] = { 0x360, 0x368, 0x394, 0x39C };
 
-STATIC LOAD_RESULT  mResults[StartUpResetAndLink + 1];   // of the runs before the operating system starts
+#define RUN_AFTER_SLEEP         (StartUpResetAndLink + 1)
+#define RUN_AFTER_CYCLE         (StartUpResetAndLink + 2)
+#define HANDOVER_SESSION        6U
+
+STATIC LOAD_RESULT  mResults[RUN_AFTER_CYCLE + 1];   // of the runs before the operating system starts
 STATIC UINT32       mTestBar;
 STATIC UINT32       mBar;
 STATIC UINT32       mPortBefore[ARRAY_SIZE (mWindowsPort)];
@@ -698,6 +708,17 @@ PortRestore (
   mLikeWindows = FALSE;
 }
 
+STATIC
+VOID
+ChipEnable (
+  VOID
+  )
+{
+  MmioWrite32 (mEpCfg + CFG_BAR0, mBar);
+  MmioWrite32 (mEpCfg + CFG_BAR1, 0);
+  MmioWrite32 (mEpCfg + CFG_COMMAND, CMD_MEMORY | CMD_BUS_MASTER | CMD_INTX_OFF);
+}
+
 /** Give the chip an address for its registers and let it use the bus. **/
 STATIC
 VOID
@@ -709,9 +730,7 @@ ChipOpen (
   if (LikeWindows) {
     PortLikeWindows ();
   }
-  MmioWrite32 (mEpCfg + CFG_BAR0, mBar);
-  MmioWrite32 (mEpCfg + CFG_BAR1, 0);
-  MmioWrite32 (mEpCfg + CFG_COMMAND, CMD_MEMORY | CMD_BUS_MASTER | CMD_INTX_OFF);
+  ChipEnable ();
   Log (L"  bar0 %08x cmd %08x rp cmd %08x\r\n", MmioRead32 (mEpCfg + CFG_BAR0), MmioRead32 (mEpCfg + CFG_COMMAND),
        MmioRead32 (mRpCfg + CFG_COMMAND));
   Log (L"  rp 18 %08x 1c %08x 20 %08x 24 %08x link rp %08x chip %08x\r\n", MmioRead32 (mRpCfg + 0x18),
@@ -733,6 +752,50 @@ ChipClose (
   }
   PortRestore ();
   MicroSecondDelay (10000);
+}
+
+/** Windows keeps the chip in D3 while no driver runs it. **/
+STATIC
+VOID
+ChipSleepAndWake (
+  VOID
+  )
+{
+  UINT32  Power;
+
+  ChipReset ();                                  // stops the code of the last download
+  MmioWrite32 (mEpCfg + CFG_COMMAND, CMD_INTX_OFF);
+  Power = MmioRead32 (mEpCfg + CFG_POWER) & POWER_MASK & ~POWER_D3;
+  MmioWrite32 (mEpCfg + CFG_POWER, Power | POWER_D3);
+  MicroSecondDelay (SLEEP_US);
+  Log (L"  asleep: power %08x link %08x\r\n", MmioRead32 (mEpCfg + CFG_POWER), MmioRead32 (mRpCfg + CFG_LINK_CONTROL));
+  LogFlush ();
+  MmioWrite32 (mEpCfg + CFG_POWER, Power);
+  MicroSecondDelay (WAKE_US);
+  ChipEnable ();
+}
+
+/** What munchload tries in Windows.  FALSE if the chip must not be accessed any more. **/
+STATIC
+BOOLEAN
+ChipOffAndOn (
+  VOID
+  )
+{
+  CHIP_CYCLE_RESULT  Result;
+
+  Log (L"  switching the chip off and on\r\n");
+  LogFlush ();
+  ChipReset ();
+  MmioWrite32 (mEpCfg + CFG_COMMAND, CMD_INTX_OFF);
+  MmioRead32 (mEpCfg + CFG_COMMAND);
+  Result = ChipPowerCycle ();
+  Log (L"  result of switching: %u (2 is good)\r\n", (UINT32)Result);
+  LogFlush ();
+  if (Result != ChipCycleLost) {
+    ChipEnable ();
+  }
+  return Result != ChipCycleLost;
 }
 
 /** LOAD_SIZE bytes below (AllocateMaxAddress) or at (AllocateAddress) an address, or NULL. **/
@@ -811,7 +874,12 @@ WifiLoadSelfTest (
     ChipOpen (TRUE);
     mResults[StartUpReset] = RunOnce (L"reset like the driver", 2, StartUpReset, Buffer, Image);
     mResults[StartUpResetAndLink] = RunOnce (L"and its link registers", 3, StartUpResetAndLink, Buffer, Image);
-    ChipClose ();
+    ChipSleepAndWake ();
+    mResults[RUN_AFTER_SLEEP] = RunOnce (L"after sleeping in D3", 4, StartUpNone, Buffer, Image);
+    if (ChipOffAndOn ()) {
+      mResults[RUN_AFTER_CYCLE] = RunOnce (L"after switching the chip off and on", 5, StartUpNone, Buffer, Image);
+      ChipClose ();
+    }                                            // else leave it alone: the caller resets the controller and the chip
   }
   FreeImageAndBuffer (Image, Buffer);
   LogFlush ();
@@ -832,7 +900,7 @@ HandoverTest (
   // Without power or the SMMU entry a download would freeze the phone.
   if (WifiLinkIsUp () && SmmuWifiPasses ()) {
     ChipOpen (TRUE);
-    RunOnce (L"during the handover", 4, StartUpNone, mHandoverBuffer, mHandoverImage);
+    RunOnce (L"during the handover", HANDOVER_SESSION, StartUpNone, mHandoverBuffer, mHandoverImage);
     ChipClose ();
   } else {
     Log (L"  NOT RUN\r\n");

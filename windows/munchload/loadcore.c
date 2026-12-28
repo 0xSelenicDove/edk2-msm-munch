@@ -8,10 +8,14 @@
  * It logs the supplies, clocks and pins as the firmware self-test does.  If a supply of the chip is lower than the
  * firmware asked for, it asks for the same again and repeats the download once.
  *
+ * If the downloads fail it switches the chip off and on and tries again: first with the chip's configuration space as
+ * the chip starts with it, then with what Windows had set there.
+ *
  * The register sequence is the one that loads in the firmware self-test (MunchPcieSelfTest.c, test 1).
  */
 #include "loadcore.h"
 #include "../../Platform/Xiaomi/sm8250/Drivers/MunchPcieDxe/MunchPowerDump.h"
+#include "../../Platform/Xiaomi/sm8250/Drivers/MunchPcieDxe/MunchChipCycle.h"
 
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 #define NO_ANSWER           0xFFFFFFFFU
@@ -41,6 +45,7 @@
 #define LINK_ACTIVE         0x20000000U
 #define CFG_AER             0x100U
 #define AER_ID              0x0001U
+#define CONFIG_SIZE         0x1000U
 #define ROOT_PORT_ID        0x010B17CBU
 #define CHIP_ID             0x110117CBU
 #define WINDOWS_BUSES       0x00010100U
@@ -130,6 +135,21 @@ static const TEST mTests[] = {
     { "uncached buffer, sleeping while it loads", BufferUncached, 0 },
 };
 static const TEST mRestoredTest = { "after restoring the supply", BufferUncached, 1 };
+static const TEST mCycledTest = { "after switching the chip off and on", BufferUncached, 1 };
+static const TEST mWindowsConfigTest = { "and with the settings Windows made", BufferUncached, 1 };
+
+typedef struct {
+    U32 Offset;
+    U32 Mask;                                     // without status bits, cleared by writing 1
+} CONFIG_REGISTER;
+
+// Settings an operating system makes in the chip's configuration space.  The one that enables messages comes last.
+static const CONFIG_REGISTER mChipSettings[] = {
+    { 0x00C, 0x0000FFFF }, { 0x03C, 0x000000FF }, { 0x078, 0x0000FFFF }, { 0x080, 0x0000FFFF }, { 0x098, 0x0000FFFF },
+    { 0x0A0, 0x0000FFFF }, { 0x108, 0xFFFFFFFF }, { 0x10C, 0xFFFFFFFF }, { 0x114, 0xFFFFFFFF }, { 0x1E8, 0xFFFFFFFF },
+    { 0x1F8, 0xFFFFFFFF }, { 0x1F4, 0xFFFFFFFF }, { 0x054, 0xFFFFFFFF }, { 0x058, 0xFFFFFFFF }, { 0x05C, 0xFFFFFFFF },
+    { 0x050, 0xFFFFFFFF },
+};
 
 // Without these the controller does not answer: slv_q2a, slv_axi, mstr_axi, cfg_ahb
 static const U32 mNeededClocks[] = { 0x6B010, 0x6B014, 0x6B01C, 0x6B024 };
@@ -142,6 +162,8 @@ static const U32 mClears[] = {
 };
 static const U32 mClearsLast[] = { 0x360, 0x368, 0x394, 0x39C };
 
+static U32 mConfig[CONFIG_SIZE / 4];              // the chip's configuration space before it was switched off
+static U32 mTestNumber;
 static U32 mBhi;
 static U32 mBank;                                 // SMMU context bank of the chip
 static int mLost;                                 // the link went down: no access to the chip any more
@@ -312,10 +334,24 @@ static void SetPower(LOAD_REGION Region, U32 Power)
     LoadSleepMs(20);                              // the specification asks for 10 ms
 }
 
+static int PlaceRegisters(void)
+{
+    LoadWrite(RegionChip, CFG_BAR0, CHIP_BAR);
+    LoadWrite(RegionChip, CFG_BAR1, 0);
+    return (LoadRead(RegionChip, CFG_BAR0) & ~BAR_FLAGS) == CHIP_BAR && LoadRead(RegionChip, CFG_BAR1) == 0 &&
+           (LoadRead(RegionChip, CFG_POWER) & POWER_STATE) == 0;
+}
+
+static void EnableChip(void)
+{
+    LoadWrite(RegionChip, CFG_COMMAND, COMMAND_INTX_OFF | COMMAND_MEMORY | COMMAND_BUS_MASTER);
+    LoadLog("chip is on: command %08x, root port %08x\n", LoadRead(RegionChip, CFG_COMMAND),
+            LoadRead(RegionRootPort, CFG_COMMAND));
+    LoadFlush();
+}
+
 static int SwitchOn(SAVED *Saved)
 {
-    U32 Bar;
-
     Saved->PortCommand = LoadRead(RegionRootPort, CFG_COMMAND) & COMMAND_MASK;
     Saved->PortPower = LoadRead(RegionRootPort, CFG_POWER);
     Saved->ChipCommand = LoadRead(RegionChip, CFG_COMMAND) & COMMAND_MASK;
@@ -330,18 +366,11 @@ static int SwitchOn(SAVED *Saved)
     if ((Saved->ChipPower & POWER_STATE) != 0) {
         SetPower(RegionChip, Saved->ChipPower & ~POWER_STATE);
     }
-    LoadWrite(RegionChip, CFG_BAR0, CHIP_BAR);
-    LoadWrite(RegionChip, CFG_BAR1, 0);
-    Bar = LoadRead(RegionChip, CFG_BAR0);
-    if ((Bar & ~BAR_FLAGS) != CHIP_BAR || LoadRead(RegionChip, CFG_BAR1) != 0 ||
-        (LoadRead(RegionChip, CFG_POWER) & POWER_STATE) != 0 || !LoadMapBar(CHIP_BAR)) {
-        LoadLog("stop: the chip's registers cannot be reached, bar %08x\n", Bar);
+    if (!PlaceRegisters() || !LoadMapBar(CHIP_BAR)) {
+        LoadLog("stop: the chip's registers cannot be reached, bar %08x\n", LoadRead(RegionChip, CFG_BAR0));
         return 0;
     }
-    LoadWrite(RegionChip, CFG_COMMAND, COMMAND_INTX_OFF | COMMAND_MEMORY | COMMAND_BUS_MASTER);
-    LoadLog("chip is on: command %08x, root port %08x\n", LoadRead(RegionChip, CFG_COMMAND),
-            LoadRead(RegionRootPort, CFG_COMMAND));
-    LoadFlush();
+    EnableChip();
     return 1;
 }
 
@@ -350,7 +379,7 @@ static int SwitchOff(const SAVED *Saved)
 {
     U32 Command;
 
-    if (!LinkIsUp()) {
+    if (mLost || !LinkIsUp()) {
         LoadLog("the link is down, nothing restored\n");
         return 0;
     }
@@ -515,8 +544,10 @@ static const char *Verdict(U32 Status)
     return (Status == 0) ? "no answer" : "FAILED";
 }
 
-static void RunTest(U32 Number, const TEST *Test)
+// Returns 1 if the firmware was loaded.
+static int RunTest(const TEST *Test)
 {
+    U32 Number = ++mTestNumber;
     U64 Address;
     U32 Status;
     U32 Offset;
@@ -526,12 +557,12 @@ static void RunTest(U32 Number, const TEST *Test)
     LoadFlush();
     if (!ChipReset()) {
         LoadLog("result %u: chip not ready\n", Number);
-        return;
+        return 0;
     }
     Address = LoadFillBuffer(Test->Buffer);
     if (Address == 0) {
         LoadLog("result %u: no buffer\n", Number);
-        return;
+        return 0;
     }
     LogErrors("before");
     ResetLikeDriver();
@@ -543,7 +574,7 @@ static void RunTest(U32 Number, const TEST *Test)
             ChipRead(mBhi + BHI_ERRDBG2), ChipRead(mBhi + BHI_ERRDBG3));
     LoadFlush();
     if (mLost) {
-        return;
+        return 0;
     }
     LogErrors("after");
     LoadLog("    image in memory: %u words differ from the file\n", LoadCheckBuffer(Test->Buffer));
@@ -554,6 +585,7 @@ static void RunTest(U32 Number, const TEST *Test)
         LogStart();
     }
     LoadFlush();
+    return Status == BHI_DONE;
 }
 
 // Repeat the download if a supply of the chip was low and could be restored.
@@ -572,7 +604,76 @@ static void RunRestoredTest(void)
     PowerDump();
     LoadFlush();
     if (Restored != 0) {
-        RunTest(COUNT(mTests) + 1, &mRestoredTest);
+        (void)RunTest(&mRestoredTest);
+    }
+}
+
+static void LogConfigChanges(void)
+{
+    U32 Offset;
+    U32 Now;
+
+    for (Offset = 0; Offset < CONFIG_SIZE; Offset += 4) {
+        Now = LoadRead(RegionChip, Offset);
+        if (Now != mConfig[Offset / 4]) {
+            LoadLog("    config %03x: Windows %08x, fresh %08x\n", Offset, mConfig[Offset / 4], Now);
+        }
+    }
+    LoadFlush();
+}
+
+static void RestoreConfig(void)
+{
+    U32 I;
+
+    for (I = 0; I < COUNT(mChipSettings); I++) {
+        LoadWrite(RegionChip, mChipSettings[I].Offset, mConfig[mChipSettings[I].Offset / 4] & mChipSettings[I].Mask);
+    }
+}
+
+// Is the chip itself in a bad state?  Then the download works after switching the chip off and on.
+static void RunCycledTests(void)
+{
+    CHIP_CYCLE_RESULT Result;
+    U32               Offset;
+    int               Loaded;
+
+    LoadLog("switching the chip off and on\n");
+    LoadFlush();
+    (void)ChipReset();
+    if (mLost) {
+        return;
+    }
+    LoadWrite(RegionChip, CFG_COMMAND, COMMAND_INTX_OFF);
+    for (Offset = 0; Offset < CONFIG_SIZE; Offset += 4) {
+        mConfig[Offset / 4] = LoadRead(RegionChip, Offset);
+    }
+    LoadFlush();
+    Result = ChipPowerCycle();
+    LoadLog("result of switching: %d (2 is good)\n", (int)Result);
+    LoadFlush();
+    if (Result == ChipCycleRefused) {
+        EnableChip();
+        return;
+    }
+    mLost = (Result != ChipCycleDone);
+    if (mLost) {
+        return;
+    }
+    LogConfigChanges();
+    if (!PlaceRegisters()) {
+        LoadLog("the chip's registers cannot be reached\n");
+        mLost = 1;
+        return;
+    }
+    EnableChip();
+    Loaded = RunTest(&mCycledTest);
+    if (mLost) {
+        return;
+    }
+    RestoreConfig();
+    if (Loaded) {
+        (void)RunTest(&mWindowsConfigTest);
     }
 }
 
@@ -580,10 +681,12 @@ int LoadRun(void)
 {
     SAVED Saved;
     U32   I;
+    int   Loaded = 0;
     int   Quiet;
 
     mBhi = mBank = 0;
     mLost = 0;
+    mTestNumber = 0;
     if (!Ready()) {
         LoadFlush();
         return 1;
@@ -592,10 +695,13 @@ int LoadRun(void)
         PowerDump();
         LoadFlush();
         for (I = 0; I < COUNT(mTests) && !mLost; I++) {
-            RunTest(I + 1, &mTests[I]);
+            Loaded += RunTest(&mTests[I]);
         }
         if (!mLost) {
             RunRestoredTest();
+        }
+        if (!mLost && Loaded == 0) {
+            RunCycledTests();
         }
         LoadLog("resetting the chip\n");
         LoadFlush();

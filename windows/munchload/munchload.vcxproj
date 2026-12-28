@@ -32,6 +32,7 @@
     <ClCompile Include="munchload.c" />
     <ClCompile Include="loadcore.c" />
     <ClCompile Include="..\..\Platform\Xiaomi\sm8250\Drivers\MunchPcieDxe\MunchPowerDump.c" />
+    <ClCompile Include="..\..\Platform\Xiaomi\sm8250\Drivers\MunchPcieDxe\MunchChipCycle.c" />
     <ClInclude Include="loadcore.h" />
   </ItemGroup>
   <ItemDefinitionGroup>

@@ -29,13 +29,14 @@ typedef struct {
 
 static const WINDOW mWindows[RegionCount] = {
     { 0x00100000, 0x91000, PAGE_READONLY | PAGE_NOCACHE },     // RegionGcc
-    { 0x60000000, 0x1000, PAGE_READWRITE | PAGE_NOCACHE },     // RegionRootPort
+    { 0x60000000, 0x2000, PAGE_READWRITE | PAGE_NOCACHE },     // RegionRootPort, and the iATU behind it
     { 0x60100000, 0x1000, PAGE_READWRITE | PAGE_NOCACHE },     // RegionChip
     { 0x15000000, 0x100000, PAGE_READONLY | PAGE_NOCACHE },    // RegionSmmu
-    { 0x0F900000, 0x80000, PAGE_READONLY | PAGE_NOCACHE },     // RegionPins
+    { 0x0F900000, 0x80000, PAGE_READWRITE | PAGE_NOCACHE },     // RegionPins
     { 0x18220000, 0x3000, PAGE_READWRITE | PAGE_NOCACHE },     // RegionRsc
     { 0x0C440000, 0x2000, PAGE_READONLY | PAGE_NOCACHE },      // RegionArbiter
     { 0x0E600000, 0x10000, PAGE_READWRITE | PAGE_NOCACHE },    // RegionObserver
+    { 0x01C00000, 0x1000, PAGE_READWRITE | PAGE_NOCACHE },     // RegionParf
     { 0, 0x100000, PAGE_READWRITE | PAGE_NOCACHE },            // RegionBar: address from LoadMapBar
 };
 
@@ -69,7 +70,7 @@ void LoadWrite(LOAD_REGION Region, U32 Offset, U32 Value)
     }
 }
 
-// MunchPowerDump.c works with physical addresses.
+// MunchPowerDump.c and MunchChipCycle.c work with physical addresses.
 static LOAD_REGION FindRegion(unsigned int Address)
 {
     ULONG I;
@@ -97,7 +98,8 @@ void PowerWrite(unsigned int Address, unsigned int Value)
 {
     LOAD_REGION Region = FindRegion(Address);
 
-    if (Region == RegionRsc || Region == RegionObserver) {
+    if (Region == RegionRsc || Region == RegionObserver || Region == RegionPins || Region == RegionParf ||
+        Region == RegionRootPort) {
         LoadWrite(Region, Address - (U32)mWindows[Region].Address, Value);
     }
 }

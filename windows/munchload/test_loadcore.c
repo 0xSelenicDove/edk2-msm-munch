@@ -7,6 +7,7 @@
 #include <string.h>
 #include "loadcore.h"
 #include "../../Platform/Xiaomi/sm8250/Drivers/MunchPcieDxe/MunchPowerDump.h"
+#include "../../Platform/Xiaomi/sm8250/Drivers/MunchPcieDxe/MunchChipCycle.h"
 
 #define CHECK(x) do { if (!(x)) { printf("  FAIL line %d: %s\n", __LINE__, #x); mFailed = 1; } } while (0)
 #define LOAD_US 339000U
@@ -20,6 +21,7 @@ static U64  mNow, mDoorbell, mLoseLinkAt;
 static int  mFailed, mMapped, mFilled[BufferCount], mOutcome, mDownloads, mRunning, mMapFails, mFillFails, mBarStuck;
 static int  mStalled, mChipOnce, mCleared74, mPulses, mSessions[8], mUsed[8], mBusyWait[8];
 static unsigned int mLowRails, mRestorable;            // supplies that are low, and how many of them can be restored
+static int  mBadBhi, mCycles, mCycleResult, mCycleFixes, mWindowsBreaks;
 static int  mDumps, mRestores, mFixes;
 static char mLog[200000];
 static size_t mLength, mFlushed;
@@ -35,6 +37,22 @@ unsigned int PowerRestoreLowRails(void)
         mOutcome = Loads;
     }
     return mRestorable;
+}
+
+static int LinkUp(void);
+CHIP_CYCLE_RESULT ChipPowerCycle(void)
+{
+    CHECK((mChip[1] & 6) == 0 && !mRunning && mDoorbell == 0 && LinkUp() && mFlushed == mLength);
+    mCycles++;
+    if (mCycleResult == ChipCycleRefused) { return ChipCycleRefused; }
+    if (mCycleResult == ChipCycleLost) {
+        mChip[0] = 0xFFFFFFFFU;                   // the link may be up all the same
+        return ChipCycleLost;
+    }
+    mChip[1] = 0x00100000U; mChip[4] = 4; mChip[0x44 / 4] = 8; mChip[0x78 / 4] = 0x00002810U; mChip[0x80 / 4] = 0x10120000U;
+    memset(mLow, 0, sizeof(mLow)); mLow[0x28 / 4] = BHI; mLow[0x3008 / 4] = 4;
+    if (mCycleFixes) { mOutcome = Loads; }
+    return ChipCycleDone;
 }
 
 static int LinkUp(void) { return (mPort[0x80 / 4] & 0x20000000U) != 0; }
@@ -122,7 +140,7 @@ static void Doorbell(U32 Session)
     CHECK(Address == 0x90000000U || Address == 0x90100000U);
     CHECK(mFilled[Buffer] && mLow[(BHI + 0xC) / 4] == 0 && mLow[(BHI + 0x10) / 4] == 0x40000);
     CHECK((mChip[1] & 0xFFFF) == 0x406 && (mPort[1] & 6) == 6);
-    CHECK((mLow[0x3008 / 4] & 1) == 0 && mPulses == 2 * mDownloads);   // two resets before each download
+    CHECK((mLow[0x3008 / 4] & 1) == 0 && (mBadBhi || mPulses == 2 * mDownloads + mCycles));   // two resets before each
     CHECK(mCleared74 && !mRunning && mLow[(BHI + 0x2C) / 4] == 0);
     CHECK(mFlushed == mLength);                    // the log is on disk before anything can go wrong
     mCleared74 = 0;
@@ -136,6 +154,14 @@ void LoadWrite(LOAD_REGION Region, U32 Offset, U32 Value)
     U32  Old = *Target;
 
     if (Region == RegionRootPort || Region == RegionChip) {
+        if (Region == RegionChip && mCycles == 1 && mCycleResult == ChipCycleDone && Offset != 4 && Offset != 0x44 &&
+            Offset != 0x10 && Offset != 0x14) {   // Windows' settings, written back
+            CHECK((Offset != 0x78 && Offset != 0x80 && Offset != 0x98) || (Value >> 16) == 0);
+            CHECK(Offset != 0 && Offset != 8 && Offset < 0x200);
+            if (Offset == 0x80 && mWindowsBreaks) { mOutcome = LikeWindows; }
+            *Target = (Offset == 0x78 || Offset == 0x80) ? (Value | (Old & 0xFFFF0000U)) : Value;
+            return;
+        }
         CHECK(Offset == 4 || Offset == 0x44 || (Region == RegionChip && (Offset == 0x10 || Offset == 0x14)));
         CHECK(Offset != 4 || (Value >> 16) == 0);  // status bits are cleared by writing 1
         CHECK(Offset != 0x44 || (Value & 0x8000) == 0);
@@ -190,11 +216,12 @@ static void Reset(void)
     mNow = 5000000; mDoorbell = mLoseLinkAt = 0; mLength = mFlushed = 0; mLog[0] = 0;
     mMapped = mDownloads = mRunning = mMapFails = mFillFails = mBarStuck = mStalled = mChipOnce = mCleared74 = mPulses = 0;
     mOutcome = Loads; mLowRails = mRestorable = 0; mDumps = mRestores = mFixes = 0;
+    mBadBhi = mCycles = mCycleFixes = mWindowsBreaks = 0; mCycleResult = ChipCycleDone;
     mGcc[0x6B004 / 4] = 0xF8282000U; mGcc[0x6B014 / 4] = mGcc[0x6B01C / 4] = 0x220;
     mPort[0] = 0x010B17CBU; mPort[1] = 0x00100407U; mPort[6] = 0x00010100U; mPort[8] = 0x63F06030U;
     mPort[0x44 / 4] = 8; mPort[0x80 / 4] = 0xB0120008U; mPort[0x100 / 4] = 0x14820001U;
     mChip[0] = 0x110117CBU; mChip[1] = 0x00100400U; mChip[4] = 0x63F00004U; mChip[0x44 / 4] = 8;
-    mChip[0x100 / 4] = 0x14820001U;
+    mChip[0x100 / 4] = 0x14820001U; mChip[0x78 / 4] = 0x00102810U; mChip[0x80 / 4] = 0x10120040U; mChip[0x54 / 4] = 0x17A10040U;
     mSmmu[0x20 / 4] = 0x4C017E57U; mSmmu[0x24 / 4] = 0x6000004AU;
     mSmmu[(0x800 + 86 * 4) / 4] = 0x80001C00U; mSmmu[(0x800 + 85 * 4) / 4] = 0x80001C01U;
     mSmmu[(0xC00 + 86 * 4) / 4] = mSmmu[(0xC00 + 85 * 4) / 4] = 0x49; mSmmu[BANK / 4] = 0x0A1F0000U;
@@ -219,7 +246,7 @@ static void TestLoads(void)
     CHECK(mDownloads == 3 && Has("result 1: LOADED after 339 ms") && Has("result 3: LOADED") && Has("finished\n"));
     for (I = 1; I <= 3; I++) { CHECK(mSessions[I] == I && mUsed[I] == (I == 2 ? BufferCached : BufferUncached)); }
     CHECK(mBusyWait[1] && mBusyWait[2] && !mStalled);
-    CHECK(mDumps == 1 && mRestores == 0 && Has("low supplies: 0"));
+    CHECK(mCycles == 0 && mDumps == 1 && mRestores == 0 && Has("low supplies: 0"));
     CHECK(mPulses == 7);                           // the last one stops the loaded code
     CheckRestored(0x400, 0x63F00004U, 8, 8);
 }
@@ -227,14 +254,43 @@ static void TestLikeWindows(void)
 {
     mOutcome = LikeWindows;
     CHECK(LoadRun() == 1);
-    CHECK(mDownloads == 3 && Has("result 1: FAILED") && Has("status ffffffff err ef110000") && Has("result 3: FAILED"));
+    CHECK(mDownloads == 4 && Has("result 1: FAILED") && Has("status ffffffff err ef110000") && Has("result 3: FAILED"));
+    CHECK(mCycles == 1 && Has("result 4: FAILED") && Has("config 080: Windows 10120040, fresh 10120000"));
+    CHECK(mChip[0x80 / 4] == 0x10120040U && mChip[0x54 / 4] == 0x17A10040U);
+    CheckRestored(0x400, 0x63F00004U, 8, 8);
+}
+static void TestCycleHelps(void)
+{
+    mOutcome = LikeWindows; mCycleFixes = 1; mChip[0x44 / 4] = 0xB;
+    CHECK(LoadRun() == 1);
+    CHECK(mDownloads == 5 && mCycles == 1 && Has("result 4: LOADED") && Has("result 5: LOADED") && mSessions[5] == 5);
+    CheckRestored(0x400, 0x63F00004U, 0xB, 8);
+}
+static void TestWindowsSettingsBreakIt(void)
+{
+    mOutcome = LikeWindows; mCycleFixes = mWindowsBreaks = 1;
+    CHECK(LoadRun() == 1);
+    CHECK(mDownloads == 5 && Has("result 4: LOADED") && Has("result 5: FAILED"));
+    CheckRestored(0x400, 0x63F00004U, 8, 8);
+}
+static void TestChipStaysAway(void)
+{
+    mOutcome = LikeWindows; mCycleResult = ChipCycleLost;
+    CHECK(LoadRun() == 0);
+    CHECK(mDownloads == 3 && mCycles == 1 && (mChip[1] & 6) == 0 && Has("nothing restored"));
+}
+static void TestCycleRefused(void)
+{
+    mOutcome = LikeWindows; mCycleResult = ChipCycleRefused;
+    CHECK(LoadRun() == 1);
+    CHECK(mDownloads == 3 && mCycles == 1 && Has("result of switching: 0"));
     CheckRestored(0x400, 0x63F00004U, 8, 8);
 }
 static void TestLowSupply(void)
 {
     mOutcome = LikeWindows; mLowRails = 2; mRestorable = 2; mFixes = 1;
     CHECK(LoadRun() == 1);
-    CHECK(mDownloads == 4 && mRestores == 1 && mDumps == 2 && Has("low supplies: 2") && Has("restored 2, still low: 0"));
+    CHECK(mCycles == 1 && mDownloads == 6 && mRestores == 1 && mDumps == 2 && Has("low supplies: 2") && Has("restored 2, still low: 0"));
     CHECK(Has("result 3: FAILED") && Has("result 4: LOADED after 339 ms") && mUsed[4] == BufferUncached);
     CheckRestored(0x400, 0x63F00004U, 8, 8);
 }
@@ -242,14 +298,14 @@ static void TestSupplyStaysLow(void)
 {
     mOutcome = LikeWindows; mLowRails = 1;
     CHECK(LoadRun() == 1);
-    CHECK(mDownloads == 3 && mRestores == 1 && Has("restored 0, still low: 1"));
+    CHECK(mDownloads == 4 && mRestores == 1 && Has("restored 0, still low: 1"));
     CheckRestored(0x400, 0x63F00004U, 8, 8);
 }
 static void TestNoAnswer(void)
 {
     mOutcome = NoAnswer;
     CHECK(LoadRun() == 1);
-    CHECK(mDownloads == 3 && Has("result 1: no answer after 1000 ms"));
+    CHECK(mDownloads == 4 && Has("result 1: no answer after 1000 ms"));
     CheckRestored(0x400, 0x63F00004U, 8, 8);
 }
 static void TestNoPower(void) { mGcc[0x6B004 / 4] = 0; Refused("no power"); }
@@ -282,7 +338,7 @@ static void TestLinkLostWhileLoading(void)
 {
     mLoseLinkAt = mNow + 400000; mLowRails = mRestorable = 1;
     CHECK(LoadRun() == 0);
-    CHECK(mRestores == 0);
+    CHECK(mRestores == 0 && mCycles == 0);
     CHECK(mDownloads == 1 && Has("LINK DOWN") && Has("result 1: link lost") && Has("buffers kept"));
 }
 static void TestLinkLostInReset(void)
@@ -293,16 +349,16 @@ static void TestLinkLostInReset(void)
 }
 static void TestBadBhi(void)
 {
-    mLow[0x28 / 4] = 0xFFFFFFFFU;
+    mLow[0x28 / 4] = 0xFFFFFFFFU; mBadBhi = 1;
     CHECK(LoadRun() == 1);
-    CHECK(mDownloads == 0 && Has("bad bhi offset"));
+    CHECK(mCycles == 1 && mDownloads == 2 && Has("bad bhi offset") && Has("result 4: LOADED"));
     CheckRestored(0x400, 0x63F00004U, 8, 8);
 }
 
 int main(void)
 {
     static void (*const Tests[])(void) = {
-        TestLoads, TestLikeWindows, TestLowSupply, TestSupplyStaysLow, TestNoAnswer, TestNoPower, TestClockOff, TestNoLink, TestOtherWindow, TestOtherBuses,
+        TestLoads, TestLikeWindows, TestCycleHelps, TestWindowsSettingsBreakIt, TestChipStaysAway, TestCycleRefused, TestLowSupply, TestSupplyStaysLow, TestNoAnswer, TestNoPower, TestClockOff, TestNoLink, TestOtherWindow, TestOtherBuses,
         TestNoEntry, TestBlockedEntry, TestTranslation, TestInUse, TestNoChip, TestMapFails, TestBarStuck,
         TestSleepingDevices, TestNoBuffer, TestLinkLostWhileLoading, TestLinkLostInReset, TestBadBhi
     };

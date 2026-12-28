@@ -13,6 +13,8 @@
   MunchPcieSmmu.c
   MunchPcieSmmu.h
   MunchPciePower.c
+  MunchChipCycle.c
+  MunchChipCycle.h
   MunchPowerDump.c
   MunchPowerDump.h
 

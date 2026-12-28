@@ -320,3 +320,16 @@ Windows breaks the download.
 power controller's mailboxes, the PCIe clocks and the chip's pins. The self-test logs it (`munch-pcie.log`, lines
 starting with `power`) and so does munchload (`munch-load.log`). If a supply of the chip is lower than MunchPcieDxe
 asked for, munchload asks again and repeats the download once.
+
+**Result (002be16): the supplies are not the cause.** All three downloads in Windows failed as before, and the firmware
+had loaded the same file three times in the same boot. The supplies of the chip, its pins and the PCIe clocks read the
+same on both sides. This is a snapshot from before the downloads: a short dip during one would not show.
+
+**Next: the state of the chip.** Before munchload's test the chip was in D3, which the firmware test never tried.
+
+* The self-test has two more runs: after one second in D3, and after switching the chip off and on with
+  `MunchChipCycle.c` (WLAN_EN and PERST#, without resetting the controller).
+* If all downloads fail in Windows, munchload does the same switching and tries again. It logs how the chip's
+  configuration space differs from what Windows had left there. If that download works, it writes the settings of
+  Windows back and tries once more.
+* Loads after the switching: the chip was left in a bad state. Still fails: the cause is on the phone's side.

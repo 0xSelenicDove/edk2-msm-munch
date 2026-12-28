@@ -29,6 +29,11 @@
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiLib.h>
 
+#ifdef MUNCH_QUIET_BOOT
+// Still checked by the compiler, but nothing is shown at startup.
+#define Print(...)  do { if (FALSE) { (Print) (__VA_ARGS__); } } while (0)
+#endif
+
 #define GCC_BASE                       0x00100000U
 #define GCC_QUSB2PHY_PRIM_BCR          0x12000U
 #define GCC_USB30_PRIM_GDSCR           0x0F004U

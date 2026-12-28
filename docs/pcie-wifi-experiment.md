@@ -382,3 +382,22 @@ own downloads used buffers below 4 GB. The firmware now switches the bank to 64-
 * Test 6, 32-bit bank as before: refused with a fault (FSR 2) if the suspicion is right.
 * Test 7, after switching the chip off and on, 64-bit bank: should load.
 * Both load: addresses above 4 GB are not the problem. Both fail: the 64-bit setting is not enough.
+
+**Result (6cfcf29): Wi-Fi works in Windows.** With the 64-bit bank the Qualcomm driver (1.0.1700) starts, lists
+networks, survives a restart of the adapter and of the phone, and connects (5 GHz, 802.11ax, WPA2-Enterprise, link
+573/573, web pages load). Tests 6 and 7 did not run, because UEFI has no free memory above 4 GB. The bank setting is the
+only functional change since the failing version, so the cause is very likely but not directly shown.
+
+Still open:
+
+* The driver uses its generic board file (`bdwlan.elf`, board ID 0xFF) and the generic MAC address in it. Android loads
+  `qca6390/bd_l11r.elf` on this phone.
+* The bank has no translation, so the chip can reach all of the phone's memory. Fine for testing; revisit for a release.
+* Not tested: throughput, long use, sleep, Wi-Fi together with Bluetooth.
+
+## Normal firmware
+
+`MUNCH_PCIE_LOAD_TEST` is now FALSE: no test downloads, no text on the screen, no 8 second pause. The log file on the ESP
+is still written. The chip is kept off for 100 ms first, because after a restart it still runs its old firmware. The USB,
+OTG, clock and touch drivers no longer print their status either (`MUNCH_QUIET_BOOT`). The boot menu hint and the
+messages about real problems in the touch driver and the boot manager stay.

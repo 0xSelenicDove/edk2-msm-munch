@@ -4,7 +4,7 @@
 
   The Wi-Fi/Bluetooth chip is a Qualcomm QCA6390 behind PCIe root complex 0 (Gen3 x1).  Android
   brings the link up in its kernel; nothing in our firmware does.  This driver does the same
-  steps once, before the OS starts, and prints the result on the early console:
+  steps once, before the OS starts:
 
     1. map the register windows (PARF/PHY, DBI/iATU/config window)
     2. RPMh: PHY rails (ldoa5/ldoa9), chip rails (smpa6/s4/s5, smpc8), bus bandwidth (BCM)
@@ -16,8 +16,8 @@
     8. let the chip access memory: BDF -> stream ID table and SMMU entries (MunchPcieSmmu.c)
 
   Everything is left powered and the iATU windows stay programmed, so the same state can later
-  be described to Windows with an MCFG table and a PCI0 node.  The log is shown on screen
-  and written to \munch-pcie.log on the ESP after every step (a hang loses at most one step).
+  be described to Windows with an MCFG table and a PCI0 node.  The log is
+  written to \munch-pcie.log on the ESP after every step (a hang loses at most one step).
 
   Register layout, sequences and delays come from mainline Linux (pcie-qcom.c, dwc, gcc-sm8250.c,
   qmp-pcie) and the downstream device tree dumped from the phone.
@@ -49,11 +49,12 @@
 #define MUNCH_PCIE_BAR_PROBE FALSE
 
 // Load the chip's firmware from here, without Windows (MunchPcieSelfTest.c).  A diagnosis aid: FALSE for normal use.
-#define MUNCH_PCIE_LOAD_TEST TRUE
+#define MUNCH_PCIE_LOAD_TEST FALSE
 // Repeat it while the operating system takes over.  Needs a camera and holds the screen for 10 seconds.
 #define MUNCH_PCIE_HANDOVER_TEST FALSE
 
-// Seconds the boot screen is held so the log can be read.
+// Show the log on the screen too, and hold it there so it can be read.  The log file is written either way.
+#define MUNCH_PCIE_VERBOSE   MUNCH_PCIE_LOAD_TEST
 #define MUNCH_PCIE_HOLD_US   8000000U
 #define MUNCH_PCIE_LOG_FILE  L"munch-pcie.log"
 #define LOG_CAPACITY         (96 * 1024)
@@ -107,7 +108,7 @@ LogLate (
   }
 }
 
-/** Log line: on screen and in the buffer. **/
+/** Log line: in the buffer, and on screen if that is wanted. **/
 VOID
 Log (
   IN CONST CHAR16  *Format,
@@ -124,7 +125,9 @@ Log (
     LogLate (Buffer);
     return;
   }
-  gST->ConOut->OutputString (gST->ConOut, Buffer);
+  if (MUNCH_PCIE_VERBOSE) {
+    gST->ConOut->OutputString (gST->ConOut, Buffer);
+  }
   LogAppend (Buffer);
 }
 
@@ -198,7 +201,7 @@ LogFlush (
   FreePool (Handles);
 }
 
-/** Mark a step: on screen, then flush the file so a later hang keeps what we have. **/
+/** Mark a step, then flush the file so a later hang keeps what we have. **/
 #define STEP(...)  do { Log (__VA_ARGS__); LogFlush (); } while (0)
 
 // ---------------------------------------------------------------- clocks / resets (GCC)
@@ -239,6 +242,7 @@ LogFlush (
 #define PIN_PERST               79U
 #define PIN_CLKREQ              80U
 #define PIN_WAKE                81U
+#define CHIP_OFF_US             100000U          // WLAN_EN low
 
 // ctl register: pull [1:0] (0 none, 1 down, 3 up), function [5:2], drive [8:6] (2 mA * (n+1)), oe bit 9.
 #define PIN_CTL(Func, Pull, Drive, Oe) \
@@ -1255,6 +1259,8 @@ BringUp (
   }
   CmdDbDump ();
   PinsInit ();
+  // After a restart the chip is still running the old firmware: let it switch off completely.
+  MicroSecondDelay (CHIP_OFF_US);
 
   VrmEnable ("ldoa5", 880);                     // vreg-0p9: PHY core
   VrmEnable ("ldoa9", 1200);                    // vreg-1p8 node: 1.2 V PHY rail
@@ -1418,7 +1424,9 @@ MunchPcieReadyToBoot (
     WifiLoadSelfTestSummary ();
   }
   LogFlush ();
-  MicroSecondDelay (MUNCH_PCIE_HOLD_US);
+  if (MUNCH_PCIE_VERBOSE) {
+    MicroSecondDelay (MUNCH_PCIE_HOLD_US);
+  }
 }
 
 EFI_STATUS

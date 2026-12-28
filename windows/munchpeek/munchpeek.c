@@ -5,7 +5,7 @@
  * watches for a few seconds, writes C:\munch-peek\munch-peek.log and does nothing more until it is stopped.
  * Every register block is mapped read-only.
  */
-#include <ntddk.h>
+#include <ntifs.h>                                // ntddk.h plus ZwFlushBuffersFile
 #include <ntstrsafe.h>
 #include "peekcore.h"
 

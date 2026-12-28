@@ -94,8 +94,21 @@ USB host now works in Windows (mouse verified). Summary of what mattered:
 ## USB mouse reliability (2026-11-18)
 First builds had a flaky mouse: sometimes not detected after boot, needing replugs. Cause: `USB0` declared `_S0W = 3` (can wake from D3 while the system runs), so Windows idled the xHCI into D3, but the wake interrupts a sleeping controller needs (HS-PHY DP/DM wake, pwr_event) are not wired in `_CRS`. Fix: `_S0W = 0` (D0 only). Verified: the mouse stays connected and works after replugging.
 
-## Shutdown BSOD (open)
-Shutting down Windows ends in `INTERNAL_POWER_ERROR` (0xA0). One earlier log entry had parameters `0xBEEF, 0x8003, 0xC4000001` (PSCI CPU_SUSPEND), `0xFFFFFFFE` (INVALID_PARAMETERS), but disabling idle states C3, then C3+C4 (WFI-only) did not remove the BSOD, so the cause is not simply those idle states. `DisplayParameters = 1` is set in the registry; the four numbers appear at the top-left of the blue screen. The file system stays clean afterwards (the BSOD happens at the final power-off).
+## INTERNAL_POWER_ERROR (0xA0): two different causes (2026-12-28)
+
+Windows raises 0xA0 with `0xBEEF, 0x8003, <PSCI function>, <return value>` when a PSCI call to the secure firmware fails. The third number tells the two crashes apart.
+
+**Screen off / standby: `0xC4000001` (CPU_SUSPEND), `0xFFFFFFFE` (INVALID_PARAMETERS).**
+- All 7 saved dumps hold the rejected power state `0x4100B344` on the stack. It is the sum of our `_LPI` values: C4 `0x40000004` + D4 `0x40` + DRIPS `0xB300` + level `0x01000000`.
+- That is the SC7280/SM7325 value in mainline Linux; `Pep_lpi.asl` was copied from there. SM8250 uses `0x4100C244` (mainline, and `0xC24` in the phone's device tree).
+- In `System.evtx` all 10 logged 0xA0 restarts have `ConnectedStandbyInProgress = 1`; no 0x101, 0x7E or 0x50 restart has it. Two kernel dumps taken with the screen on show that no platform state was ever entered, so the first attempt in standby is the crash.
+- Change: D4 and DRIPS are disabled in munch's `Pep_lpi.asl`. The cores still sleep one by one; standby uses more battery than real deep sleep would. NOT YET TESTED on the phone.
+- Not done: using `0xC200`. It should be accepted, but the SoC would then really power down, and nothing here sets up the wake-up path.
+- The other SM8250 devices in this repository have the same table.
+
+**Shutdown / restart: `0x84000013` (MEM_PROTECT), `0xFFFFFFFF` (NOT_SUPPORTED).** Still open.
+- The numbers were read from the screen; there is no dump of this one. The kernel code fits: Windows asks PSCI_FEATURES at boot, the secure firmware says MEM_PROTECT exists, so Windows calls it as the last shutdown step and treats any error as fatal.
+- This explains why disabling C3, then C3+C4, changed nothing here. The answer comes from Qualcomm's signed secure firmware, so there is no known ACPI fix. The file system stays clean.
 
 ## Touch firmware bring-up (branch `feat/munch-touch`, not merged)
 

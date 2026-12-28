@@ -8,10 +8,14 @@ Device (SYSM) {
 		1,           // Count
 
 		// DRIPS State - Xo Shutdown + Cx retention + AOSS Sleep + LLC deactivate 
+		// Disabled: these values come from SM7325. With C4 and D4 they make PSCI power
+		// state 0x4100B344, which the SM8250 secure firmware rejects (bugcheck 0xA0 in
+		// standby). SM8250 uses 0x4100C244 (0xC200 here), but that really powers the SoC
+		// down and nothing here sets up its wake-up path. Do not enable it untested.
 		Package () {
 			9500,    // Min residency (us)
 			6000,    // Wake latency (us)
-			1,       // Flags, set bit0 to 1 to enable this state
+			0,       // Flags, set bit0 to 1 to enable this state
 			0x20,    // Arch context last flags + 0x20 For Debugger Transistion by PEP.
 			0,       // Residency counter frequency
 			0,       // Enabled parent state
@@ -48,11 +52,13 @@ Device (SYSM) {
 				"L3Cluster.D2"										 // Name
 			},
 			// State 1: D4
+			// Disabled with DRIPS: alone it makes 0x41000044, which neither the phone's
+			// device tree nor mainline Linux lists for SM8250.
 			Package ()
 			{
 				6000,   // Min residency (us)
 				3300,   // Wake latency (us)
-				1,      // Flags, set bit0 to 1 to enable this state
+				0,      // Flags, set bit0 to 1 to enable this state
 				0,      // Arch context last flags
 				0,      // Residency counter frequency
 				1,      // Enabled parent state (Till F1)

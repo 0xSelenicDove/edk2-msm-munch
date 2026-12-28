@@ -13,8 +13,8 @@ Thanks for looking. This port only has one tested phone, so reports and small fi
 * **Use the installer ZIP**, never the plain `boot-munch.img` (wrong boot header version).
 
 ## Where things live
-* `Platform/Xiaomi/sm8250/Drivers/Munch*Dxe` are the small firmware drivers (USB, touch, buttons, OTG, clock).
-* `Platform/Xiaomi/sm8250/AcpiTables` is the ACPI for Windows; `windows/munchfts` is the touch driver; `tools/windows` has Windows-side helper scripts.
+* `Platform/Xiaomi/sm8250/Drivers/Munch*Dxe` are the small firmware drivers (USB, touch, buttons, OTG, clock, Wi-Fi/PCIe).
+* `Platform/Xiaomi/sm8250/AcpiTables` is the ACPI for Windows; `windows/munchfts` is the touch driver; `windows/munchpeek` and `windows/munchload` are only for diagnosing Wi-Fi; `tools/windows` has Windows-side helper scripts.
 * `docs/` has investigation notes (what was tried, what the hardware does).
 
 ## Pull requests

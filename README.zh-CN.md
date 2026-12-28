@@ -17,7 +17,7 @@
 | USB-C 主机模式 | 🟢 可用 | 鼠标、键盘、USB 网卡可用（通过 Windows 自带 xHCI 驱动）。USB 设备模式 / 角色切换暂不可用 |
 | 触摸屏 | 🟢 可用 | FocalTech FTS，固件 `MunchTouchDxe` + ACPI `MFTS0001` + Windows 驱动 `munchfts`；顶部边缘约 25 px 较难触到，暂无休眠恢复 |
 | 日期和时间 | 🟢 可用 | `MunchClockDxe` 读取 PMIC RTC 计数器加上 ESP 上的偏移文件；`tools/windows/munch-clock-sync.ps1` 在 Windows 中保持偏移最新 |
-| Wi-Fi | 🟡 研究中 | QCA6390（PCIe）。固件里已验证链路建立并读到芯片 ID，Windows 端（ACPI + 驱动）未完成 |
+| Wi-Fi | 🟢 可用（新） | QCA6390（PCIe）。固件 `MunchPcieDxe` + ACPI + 高通驱动 1.0.1700（需手动安装，见下文）。仅在一台手机上测试过：5 GHz、Wi-Fi 6、WPA2-Enterprise；长时间使用、休眠和速度尚未测试 |
 | 蓝牙 | 🟡 研究中 | 同一颗 QCA6390，走 UART；Windows 驱动依赖 PEP |
 | Windows 电量 / 充电显示 | 🟠 计划中 | 电量计是外置 I2C 芯片，Windows 暂无驱动 |
 | 蜂窝网络 | 🔴 困难 | 外置 SDX55 基带（PCIe/MHI），暂时请用 USB 共享网络或网线 |
@@ -40,6 +40,18 @@
 >
 > 请使用 **安装器 ZIP**（boot header v3）；单独的 `boot-munch.img` 会被 Bootloader 拒绝。
 
+### Wi-Fi 驱动
+
+本仓库不包含该驱动。请从 [WOA-Project/Qualcomm-Reference-Drivers](https://github.com/WOA-Project/Qualcomm-Reference-Drivers) 的 `8180_CLS/200.0.70.0` 目录下载 `qcwlan6800sc8180.cab`（版本 **1.0.1700**），解压到空文件夹（`expand qcwlan6800sc8180.cab -F:* C:\wlan`），然后在管理员命令提示符中运行 `pnputil /add-driver C:\wlan\qcwlan6800sc8180.inf /install`。请使用这个版本：在内存问题修复之前，1.0.2000 / 1.0.2140 / 1.0.2160 会导致 Windows 蓝屏，之后还没有重新测试。
+
+已知不足：
+
+* 驱动使用通用射频参数，信号和速度可能不如 Android。
+* MAC 地址是驱动自带的通用地址，两台这样的手机地址可能相同，请不要在同一个网络中同时使用。
+* SMMU 没有限制 Wi-Fi 芯片，**它可以访问手机的全部内存**。
+
+详细过程见 [docs/pcie-wifi-experiment.md](docs/pcie-wifi-experiment.md)（英文）。
+
 如果手机卡住：同时按住 **电源键 + 音量下键** 10–15 秒进入 fastboot，然后 `fastboot set_active a` 回到 Android。
 
 ## 欢迎帮忙
@@ -47,7 +59,7 @@
 这是一个单人维护、只有一台测试机的项目。如果你有 POCO F4 / Redmi K40S，即使不会写代码也能帮上忙：
 
 * **试用并反馈**：提交一份[设备测试报告](https://github.com/0xSelenicDove/edk2-msm-munch/issues/new?template=device-test-report.yml)（机型、内存版本、国行/国际版、固件版本、哪些能用）。
-* **认领任务**：[带 `help wanted` 标签的 Issue](https://github.com/0xSelenicDove/edk2-msm-munch/labels/help%20wanted)，例如电量计驱动、Wi-Fi / 蓝牙、触摸边缘校准、音频。
+* **认领任务**：[带 `help wanted` 标签的 Issue](https://github.com/0xSelenicDove/edk2-msm-munch/labels/help%20wanted)，例如电量计驱动、蓝牙、触摸边缘校准、音频。
 * 开发和测试流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。固件由 GitHub Actions 构建，不需要本地 EDK2 工具链。
 
 ## 致谢

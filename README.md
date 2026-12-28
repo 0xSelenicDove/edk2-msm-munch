@@ -38,7 +38,8 @@
 * **Direct Windows ARM Loader:** BDS detects `\EFI\Microsoft\Boot\bootmgfw.efi` on the mounted filesystems.
 * **USB host works:** `MunchOtgDxe` powers the port (VBUS) and `MunchUsbDxe` brings the USB controller up in host mode before Windows starts, so a **USB mouse/keyboard works in Windows** through Windows' standard xHCI driver.
 * **Touchscreen works:** `MunchTouchDxe` powers the FocalTech controller (RPMh rails, reset, SPI engine) and a small Windows driver, `munchfts` (`windows/munchfts`), reports touches to Windows as a 10-point HID touchscreen. See [Touchscreen](#touchscreen-munchfts).
-* **Fast status text:** 20 ms per line on the early framebuffer console.
+* **Wi-Fi works:** `MunchPcieDxe` powers the QCA6390, brings up its PCIe link and lets it reach memory, so Qualcomm's Windows driver can run it. See [Wi-Fi](#wifi).
+* **Quiet start:** only the logo and the boot menu hint; driver status text is switched off (`MUNCH_QUIET_BOOT`).
 
 ---
 
@@ -138,7 +139,7 @@ bcdedit /store BCD /set {default} bootstatuspolicy IgnoreAllFailures
 ## 📊 Current Status (Windows 11 ARM on POCO F4)
 
 > [!WARNING]
-> **Work in progress.** Windows boots to the desktop, a **USB mouse/keyboard works**, the **touchscreen works** (needs the `munchfts` driver, see below), and you can switch between Android and Windows at startup.
+> **Work in progress.** Windows boots to the desktop, a **USB mouse/keyboard works**, the **touchscreen works** (needs the `munchfts` driver, see below), **Wi-Fi works** (needs Qualcomm's driver, see below), and you can switch between Android and Windows at startup.
 
 | Component | Status | Details |
 | :--- | :--- | :--- |
@@ -152,7 +153,7 @@ bcdedit /store BCD /set {default} bootstatuspolicy IgnoreAllFailures
 | **USB-C device mode / role switching** | 🔴 **Not working** | Needs the Type-C manager and a real PEP (see below) |
 | **Touchscreen** | 🟢 **Working** | FocalTech FTS on SPI (QUP SE4). Firmware `MunchTouchDxe` + ACPI `MFTS0001` + Windows driver `munchfts` (VHF touchscreen). The outermost ~25 px at the top edge are hard to reach; no sleep/resume support yet |
 | **Date and time** | 🟢 **Working** | `MunchClockDxe` sets the clock from the PMIC RTC counter plus an offset kept on the ESP (`\EFI\munch\clock.txt`); `tools/windows/munch-clock-sync.ps1` keeps that offset current from Windows |
-| **Wi-Fi** | 🟡 **Research** | QCA6390 on PCIe. Link-up and chip ID proven in firmware on a branch; the Windows side (ACPI + driver) is not done |
+| **Wi-Fi** | 🟢 **Working (new)** | QCA6390 on PCIe. Firmware `MunchPcieDxe` + ACPI + Qualcomm's driver 1.0.1700, installed by hand. Tested on one phone: 5 GHz, Wi-Fi 6, WPA2-Enterprise. Long use, sleep and speed are untested; see [Wi-Fi](#wifi) for the known gaps |
 | **Bluetooth** | 🟡 **Research** | Same QCA6390 over UART; the Windows driver depends on the PEP |
 | **Battery level / charging in Windows** | 🟠 **Planned** | Fuel gauge is an external I2C chip; Windows has no driver for it yet. Charging itself should work in hardware |
 | **Cellular** | 🔴 **Hard** | External SDX55 modem over PCIe/MHI; Windows' cellular stack expects an integrated modem. Use a USB tether or Ethernet adapter meanwhile |
@@ -161,7 +162,7 @@ bcdedit /store BCD /set {default} bootstatuspolicy IgnoreAllFailures
 ### How USB host was made to work
 * The bootloader leaves the USB controller powered, with most clocks running, but in **device mode** and with `mock_utmi_clk` off. Qualcomm's own USB bring-up driver (`UsbConfigDxe`) never runs on this platform because it waits for a protocol nothing provides.
 * The USB 2.0 PHY is only configured by the bootloader in fastboot mode, so `MunchUsbDxe` also runs the Linux Synopsys-femto PHY init (with munch's tuning values from the device tree) on every boot; without it the mouse worked only right after a flash and died after any restart (Windows logged *port reset failed*).
-* `MunchUsbDxe` (firmware) enables the UTMI clock, selects UTMI as the PIPE clock (the port is USB 2.0 only, so the USB 3.0 PHY is not needed; same trick as Linux `dwc3_qcom_select_utmi_clk`), stops the device controller and switches the core to host mode. It prints one status line before boot.
+* `MunchUsbDxe` (firmware) enables the UTMI clock, selects UTMI as the PIPE clock (the port is USB 2.0 only, so the USB 3.0 PHY is not needed; same trick as Linux `dwc3_qcom_select_utmi_clk`), stops the device controller and switches the core to host mode. Its status lines are only printed in builds without `MUNCH_QUIET_BOOT`.
 * The DSDT exposes `USB0` as a plain ACPI xHCI (`PNP0D10`). Qualcomm's `qcxhcifilter` driver (`QCOM25A6`) hangs Windows with `CLOCK_WATCHDOG_TIMEOUT`, so it is not used.
 * Windows' own USB-C stack is not used either: the Type-C port manager and URS role switch depend on Qualcomm's PEP (power engine), and the real `QCOM2519` PEP fails to start (`CM_PROB_FAILED_ADD`) without full SM8250 clock/power tables. USB therefore only works as a host. (The phone has a USB 2.0 port, so nothing is lost on speed.)
 
@@ -169,11 +170,24 @@ bcdedit /store BCD /set {default} bootstatuspolicy IgnoreAllFailures
 ### Touchscreen (`munchfts`)
 There is no working PEP on this platform, so Qualcomm's SPI/GPIO drivers cannot be used. Instead:
 
-* **Firmware (`MunchTouchDxe`)** runs before Windows starts: it enables the QUP clocks (the `s_ahb` branch has hardware clock gating, which only *looks* like it is off), muxes the SPI pins (GPIO 8-11), powers the two touch rails through an **RPMh** request (pm8150l `ldoc1` 1.8 V and `ldoc10` 3.2 V; they are owned by RPMh and cannot be switched over SPMI; the vote goes through the APPS RSC DRV2 using addresses from the AOP command DB), releases reset (GPIO 33) and initialises the GENI serial engine (SPI mode 0, full-duplex opcode 3). It prints one line, `MunchTouch: chip ID 56 52`, and waits 1 s. Set `MUNCH_TOUCH_VERBOSE` in `MunchTouchDxe.c` for the full bring-up log.
+* **Firmware (`MunchTouchDxe`)** runs before Windows starts: it enables the QUP clocks (the `s_ahb` branch has hardware clock gating, which only *looks* like it is off), muxes the SPI pins (GPIO 8-11), powers the two touch rails through an **RPMh** request (pm8150l `ldoc1` 1.8 V and `ldoc10` 3.2 V; they are owned by RPMh and cannot be switched over SPMI; the vote goes through the APPS RSC DRV2 using addresses from the AOP command DB), releases reset (GPIO 33) and initialises the GENI serial engine (SPI mode 0, full-duplex opcode 3). It prints nothing unless something fails, and waits 1 s. Set `MUNCH_TOUCH_VERBOSE` in `MunchTouchDxe.c` for the full bring-up log.
 * **ACPI** (`touch_fts.asl`): device `MFTS0001` exposing the SE4 registers and the GPIO 39 page. **`DSDT.aml` is a committed file**: after editing any `.asl`, run the *Build munch DSDT.aml* workflow and commit its output.
 * **Windows driver (`windows/munchfts`)**: a KMDF driver that talks to SE4 directly, polls the FTS touch frame every 8 ms and reports up to 10 contacts through the Virtual HID Framework. Raw coordinates are 1/8 pixel (0..8639 x 0..19199). The CI workflow *Build munchfts* builds it for ARM64 (WDK from NuGet), test-signs it and produces `munchfts.sys`, `munchfts.inf`, `munchfts.cat` and `munchfts-test.cer`.
 * **Installing the driver** (needs test signing, already set by the BCD steps above): add `munchfts-test.cer` to the *Trusted Root* and *Trusted Publishers* stores, then `pnputil /add-driver munchfts.inf /install` from an elevated prompt (reboot afterwards; the INF adds `vhf` as a lower filter). Driver log: `C:\Windows\Temp\munchfts.log`.
 * Known gaps: polling instead of an interrupt, no sleep/resume handling, the outermost strip of the top edge is not reported by the chip, and the test certificate is self-signed.
+
+<a id="wifi"></a>
+### Wi-Fi (QCA6390)
+
+* **Firmware (`MunchPcieDxe`)** runs before Windows starts: it powers the chip through RPMh, brings up PCIe root complex 0 and gives the chip access to memory. The hypervisor refuses a plain SMMU bypass, so the chip's streams go through a context bank without translation. That bank must accept 64-bit addresses, because most of the phone's RAM is above 4 GB: with a 32-bit bank the Windows driver stopped with code 10. The log is written to `\munch-pcie.log` on the ESP.
+* **ACPI** (`pcie.asl`, `Mcfg.dsl`) describes the root complex to Windows, which then finds the chip as `PCI\VEN_17CB&DEV_1101`.
+* **Installing the driver:** this repository does not contain it. Get `qcwlan6800sc8180.cab` (version **1.0.1700**) from `8180_CLS/200.0.70.0` in [WOA-Project/Qualcomm-Reference-Drivers](https://github.com/WOA-Project/Qualcomm-Reference-Drivers), unpack it into an empty folder (`expand qcwlan6800sc8180.cab -F:* C:\wlan`), then run `pnputil /add-driver C:\wlan\qcwlan6800sc8180.inf /install` from an elevated prompt. Use this version: 1.0.2000, 1.0.2140 and 1.0.2160 crashed Windows here. That was before the memory fix, and they have not been tried again.
+* Known gaps:
+  * The driver uses its generic radio settings instead of the phone's own, so range and speed may be lower than in Android.
+  * The MAC address is a generic one from that driver, not the phone's own. Two phones with this setup may have the same address, so do not use them on the same network.
+  * **The Wi-Fi chip can access all of the phone's memory**, because the SMMU does not restrict it. A PC without an IOMMU behaves the same way, but Android on this phone is stricter.
+
+See [docs/pcie-wifi-experiment.md](docs/pcie-wifi-experiment.md) for the full investigation.
 
 The remaining reason for the fake PEP is unchanged: Qualcomm's closed `PmicDxe` (taken from a different product) asserts and bootloops on munch, so it stays disabled; keys are read directly by `MunchButtonsDxe` instead.
 
@@ -183,10 +197,10 @@ See [docs/touch-usb-investigation.md](docs/touch-usb-investigation.md) for the i
 
 ## 🙋 Help wanted
 
-This port is a one-person effort on one phone, and every piece so far (USB host, touch, clock) came from reading the Linux device tree and writing a small firmware driver plus a Windows driver. If you have a POCO F4 / Redmi K40S, you can help even without coding:
+This port is a one-person effort on one phone, and every piece so far (USB host, touch, clock, Wi-Fi) came from reading the Linux device tree and writing a small firmware driver plus a Windows driver. If you have a POCO F4 / Redmi K40S, you can help even without coding:
 
 * **Try it and report back.** Open a [device test report](https://github.com/0xSelenicDove/edk2-msm-munch/issues/new?template=device-test-report.yml): which phone variant, which build, what worked and what did not.
-* **Pick an open piece:** the battery gauge driver, Wi-Fi/Bluetooth in Windows, touch edge calibration and sleep/resume, the shutdown `INTERNAL_POWER_ERROR`, audio. Issues labelled `help wanted` say where to start.
+* **Pick an open piece:** the battery gauge driver, Bluetooth in Windows, the phone's own Wi-Fi radio settings and MAC address, touch edge calibration and sleep/resume, the shutdown `INTERNAL_POWER_ERROR`, audio. Issues labelled `help wanted` say where to start.
 * See [CONTRIBUTING.md](CONTRIBUTING.md) for how builds, device testing and the A/B slot flow work. CI builds the firmware, so you do not need a local EDK2 toolchain.
 * Related project: [woa-installer](https://github.com/0xSelenicDove/woa-installer), the one-click dual-boot installer.
 

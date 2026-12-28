@@ -273,6 +273,18 @@ clocks and the SMMU entries did not change, the link stayed in L0 and neither si
 differs from the firmware test: the chip's SMMU context bank already held a fault before the attempts began (FSR 2, a
 read at 0xFB460000), and it stayed there. The firmware test ends with FSR 0 and clears old faults before each run.
 
-**Idea under test:** our SCTLR value has HUPCF = 0, so the SMMU may refuse every later access of the chip until that
-fault is cleared. munchpeek now clears it once, before the Wi-Fi device is restarted, and logs whether a new one
-appears. This is its only write. Where the read at 0xFB460000 comes from is not known.
+**Idea (disproved below):** our SCTLR value has HUPCF = 0, so the SMMU may refuse every later access of the chip until that
+fault is cleared. A version of munchpeek (a8b4fd5) cleared it once, before the Wi-Fi device was restarted, and logged whether
+a new one appeared. Where the read at 0xFB460000 comes from is not known.
+
+**Result: not the cause.** With the old fault cleared no new one appeared, and all three attempts failed as before
+(`EF110000`, DBG1-3 = 0, 232 ms). The address of the old fault differs from boot to boot. The clearing is removed again.
+
+**Next, two gaps in the comparison:**
+
+* The self-test used its own settings: BAR0 at 0x60400000 and a differently set up root port. It now runs once with
+  those and once with what munchpeek found in Windows: BAR0 at 0x63F00000, root port command 0x0407, subordinate bus 1,
+  I/O window 0x00F0, prefetchable window 0x0001FFF1 and the common clock bit in the chip's link control.
+* What the Windows driver tells the chip was only known from its code. munchpeek now reads the MHI and BHI registers
+  (BAR0 + 0..0x2FF) 0.9 s and 1.5 s after the chip is switched on, between the attempts. The self-test logs the same
+  registers.

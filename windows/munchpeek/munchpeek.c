@@ -3,7 +3,7 @@
  *
  * A diagnosis aid for docs/pcie-wifi-experiment.md, not part of a normal installation.  It is started by hand,
  * watches for a few seconds, writes C:\munch-peek\munch-peek.log and does nothing more until it is stopped.
- * Every register block is mapped read-only.  The one write, PeekClearFault, maps its page only for that moment.
+ * Every register block is mapped read-only.
  */
 #include <ntifs.h>                                // ntddk.h plus ZwFlushBuffersFile
 #include <ntstrsafe.h>
@@ -31,9 +31,11 @@ static const WINDOW mWindows[RegionCount] = {
     { 0x60000000, 0x1000 },                       // RegionRootPort
     { 0x60100000, 0x1000 },                       // RegionChip
     { 0x15000000, 0x100000 },                     // RegionSmmu
+    { 0, 0x1000 },                                // RegionBar: Windows chooses the address
 };
 
 static PUCHAR        mMapped[RegionCount];
+static U32           mBarAddress;
 static PULONG        mFile;                       // the firmware file as installed
 static PULONG        mCopy;                       // what RAM holds
 static PCHAR         mLog;
@@ -45,30 +47,23 @@ static volatile LONG mStop;
 
 U32 PeekRead(PEEK_REGION Region, U32 Offset)
 {
-    if ((Offset & 3) != 0 || Offset > mWindows[Region].Size - 4) {
+    if ((Offset & 3) != 0 || mMapped[Region] == NULL || Offset > mWindows[Region].Size - 4) {
         PeekLog("bad offset %x in region %d\n", Offset, (int)Region);
         return 0xFFFFFFFF;
     }
     return READ_REGISTER_ULONG((PULONG)(mMapped[Region] + Offset));
 }
 
-void PeekClearFault(U32 Offset, U32 Value)
+int PeekMapBar(U32 Address)
 {
-    PHYSICAL_ADDRESS Address;
-    PUCHAR           Page;
+    PHYSICAL_ADDRESS Physical;
 
-    if ((Offset & 3) != 0 || Offset > mWindows[RegionSmmu].Size - 4) {
-        PeekLog("bad fault register %x\n", Offset);
-        return;
+    if (mMapped[RegionBar] == NULL) {
+        Physical.QuadPart = Address;
+        mMapped[RegionBar] = MmMapIoSpaceEx(Physical, mWindows[RegionBar].Size, PAGE_READONLY | PAGE_NOCACHE);
+        mBarAddress = Address;
     }
-    Address.QuadPart = mWindows[RegionSmmu].Address + (Offset & ~(PAGE_SIZE - 1));
-    Page = MmMapIoSpaceEx(Address, PAGE_SIZE, PAGE_READWRITE | PAGE_NOCACHE);
-    if (Page == NULL) {
-        PeekLog("cannot map the fault register\n");
-        return;
-    }
-    WRITE_REGISTER_ULONG((PULONG)(Page + (Offset & (PAGE_SIZE - 1))), Value);
-    MmUnmapIoSpace(Page, PAGE_SIZE);
+    return mMapped[RegionBar] != NULL && mBarAddress == Address;
 }
 
 void PeekLog(const char *Format, ...)
@@ -252,6 +247,9 @@ static NTSTATUS Prepare(void)
         return STATUS_INSUFFICIENT_RESOURCES;
     }
     for (I = 0; I < RegionCount; I++) {
+        if (I == RegionBar) {
+            continue;
+        }
         Address.QuadPart = mWindows[I].Address;
         mMapped[I] = MmMapIoSpaceEx(Address, mWindows[I].Size, PAGE_READONLY | PAGE_NOCACHE);
         if (mMapped[I] == NULL) {

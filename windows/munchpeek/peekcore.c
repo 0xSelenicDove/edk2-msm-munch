@@ -1,6 +1,5 @@
 /*
- * munchpeek core.  Reads only, with one exception: a fault that is already recorded for the Wi-Fi chip is cleared
- * once, before its driver starts (see ClearOldFault).
+ * munchpeek core.  Reads only.
  *
  * Order of the checks matters: reading an unpowered or unclocked block can freeze the phone.
  *   1. GCC (always on) says whether the PCIe controller has power and clocks.
@@ -24,7 +23,16 @@
 #define CFG_LINK_STATUS     0x80U
 #define LINK_ACTIVE         0x20000000U
 #define CFG_SNAPSHOT_SIZE   0x300U
+#define CFG_BAR0            0x10U
+#define CFG_BAR1            0x14U
+#define CFG_POWER           0x44U                 // bits 1:0 = 0: fully on
 #define NO_ANSWER           0xFFFFFFFFU
+
+// The chip's own registers (MHI and the boot ROM's download interface), without the doorbells behind them
+#define BAR_DUMP_SIZE       0x300U
+#define BAR_ALIGNMENT       0x100000U
+#define PCIE_MEMORY_START   0x60300000U           // the PCIe memory window
+#define PCIE_MEMORY_LAST    0x63FFFFFFU
 
 // SMMU
 #define SMMU_ID0            0x020U
@@ -52,7 +60,7 @@ typedef struct {
     U32         Changes;
 } ITEM;
 
-static const char *const mRegionNames[RegionCount] = { "gcc", "parf", "rp", "chip", "smmu" };
+static const char *const mRegionNames[RegionCount] = { "gcc", "parf", "rp", "chip", "smmu", "bar" };
 
 static const U32 mGccOffsets[] = {
     GCC_PCIE0_GDSCR, 0x6B010, 0x6B014, 0x6B01C, 0x6B024, 0x6B028, 0x6B02C,   // power, controller clocks
@@ -68,9 +76,10 @@ static const U32 mParfOffsets[] = {
 static const U32 mSmmuOffsets[] = { 0x000, 0x040, 0x048, 0x050, 0x054 };     // CR0, fault address, status, syndromes
 static const U32 mRootPortExtra[] = { 0x728, 0x72C, 0xF28 };                 // LTSSM state, link status
 
-// Chip snapshots, counted from the moment Windows switches the chip on.  In three recorded runs its driver resets the
-// chip 300-460, 2340-2500 and 4380-4540 ms after that, so these moments are safe.
+// Chip snapshots, counted from the moment Windows switches the chip on.  In two measured runs its driver resets the
+// chip 237-333, 2277-2370 and 4317-4410 ms after that and each download fails 230 ms later, so these moments are safe.
 static const U64 mSnapshotUs[] = { 50000, 900000, 1500000 };
+#define FIRST_IDLE_SNAPSHOT 1U                    // from here on the first attempt is over and the chip is idle
 
 static ITEM        mItems[MAX_ITEMS];
 static U32         mItemCount;
@@ -182,22 +191,6 @@ static U32 FindWifiEntry(void)
     return Found;
 }
 
-// With SCTLR.HUPCF = 0 the SMMU may refuse every access of the chip while an earlier fault is still recorded.  The
-// firmware self-test clears old faults before it runs; in Windows nothing does.  Writing the value back clears it.
-static void ClearOldFault(U32 Bank)
-{
-    U32 Fault = PeekRead(RegionSmmu, Bank + CB_FSR);
-
-    if (Fault == 0) {
-        PeekLog("no old fault to clear\n");
-        return;
-    }
-    PeekLog("clearing old fault %08x\n", Fault);
-    PeekFlush();
-    PeekClearFault(Bank + CB_FSR, Fault);
-    PeekLog("fault status is now %08x\n", PeekRead(RegionSmmu, Bank + CB_FSR));
-}
-
 static void AddSmmuItems(void)
 {
     U32 Entry;
@@ -225,7 +218,6 @@ static void AddSmmuItems(void)
     AddItem(RegionSmmu, Bank + CB_FSR);
     AddItem(RegionSmmu, Bank + CB_FAR);
     AddItem(RegionSmmu, Bank + CB_FSYNR0);
-    ClearOldFault(Bank);
 }
 
 // First look at everything on the phone's side of the link.  Flushed step by step: if one of them freezes the
@@ -306,6 +298,35 @@ static void SnapshotChip(U64 NowUs)
     mChipKnown = 1;
 }
 
+// What the Windows driver told the chip.  Only while the chip is on and idle.
+static void SnapshotBar(void)
+{
+    U32 Offset;
+    U32 Value;
+    U32 Bar = PeekRead(RegionChip, CFG_BAR0) & ~0xFU;
+
+    if ((PeekRead(RegionChip, CFG_COMMAND) & COMMAND_MEMORY) == 0 || (PeekRead(RegionChip, CFG_POWER) & 3U) != 0 ||
+        PeekRead(RegionChip, CFG_BAR1) != 0 || (Bar & (BAR_ALIGNMENT - 1)) != 0 || Bar < PCIE_MEMORY_START ||
+        Bar > PCIE_MEMORY_LAST) {
+        PeekLog("chip registers are not reachable, bar %08x\n", Bar);
+        return;
+    }
+    PeekLog("chip registers at %08x\n", Bar);
+    PeekFlush();
+    if (!PeekMapBar(Bar)) {
+        PeekLog("cannot map them\n");
+        return;
+    }
+    for (Offset = 0; Offset < BAR_DUMP_SIZE; Offset += 4) {
+        Value = PeekRead(RegionBar, Offset);
+        if (Value != 0) {
+            PeekLog("bar %03x = %08x\n", Offset, Value);
+        }
+    }
+    PeekLog("chip registers done\n");
+    PeekFlush();
+}
+
 // Wait for Windows to switch the chip on, then take the snapshots at safe moments.
 static void SampleChip(U64 NowUs)
 {
@@ -319,6 +340,9 @@ static void SampleChip(U64 NowUs)
             // Too late (this thread was held up): skip it rather than hit a reset.
             if (NowUs - mChipOnUs < mSnapshotUs[mNextSnapshot] + 200000) {
                 SnapshotChip(NowUs);
+                if (mNextSnapshot >= FIRST_IDLE_SNAPSHOT) {
+                    SnapshotBar();
+                }
             } else {
                 LogTime(NowUs, "chip snapshot skipped");
             }

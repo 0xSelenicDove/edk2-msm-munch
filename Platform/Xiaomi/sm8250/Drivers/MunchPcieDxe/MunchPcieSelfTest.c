@@ -33,6 +33,7 @@
 #define WINDOWS_ADDRESS         0xFFE34000U      // where Windows puts the image
 #define START_TIMEOUT_MS        1000U            // for the loaded code to report in
 #define HANDOVER_HOLD_US        10000000U        // for a photo of the result
+#define WINDOWS_BAR             0x63F00000U      // where Windows puts the registers of the chip
 #define LOAD_TIMEOUT_MS         1000U
 #define PBL_TIMEOUT_MS          500U
 
@@ -43,6 +44,8 @@
 #define CMD_INTX_OFF            BIT10
 #define CFG_BAR0                0x10U
 #define CFG_BAR1                0x14U
+#define CFG_LINK_CONTROL        0x80U
+#define LINK_COMMON_CLOCK       BIT6
 #define CFG_DEVCTL_STATUS       0x78U            // PCIe capability is at 0x70 in both devices
 #define DEVSTATUS_ERRORS        0x000F0000U
 #define CFG_EXT_CAP             0x100U
@@ -90,6 +93,7 @@
 #define MHI_CTRL                0x38U
 #define MHI_CTRL_RESET          BIT1
 #define MHI_STATUS              0x48U
+#define CHIP_DUMP_SIZE          0x300U           // MHI and BHI registers, without the doorbells behind them
 
 // Boot ROM download interface, offsets from MHI_BHIOFF
 #define BHI_IMGADDR_LOW         0x08U
@@ -118,14 +122,32 @@ typedef struct {
   UINT32   Ms;
 } LOAD_RESULT;
 
+typedef struct {
+  UINT32  Offset;
+  UINT32  Value;
+  UINT32  Mask;                                  // without the status bits that are cleared by writing 1
+} CFG_SETTING;
+
+// Header of the root port as munchpeek found it in Windows: command, bus numbers, I/O, memory, prefetchable window
+STATIC CONST CFG_SETTING  mWindowsPort[] = {
+  { 0x04, 0x00000407U, 0x0000FFFFU }, { 0x18, 0x00010100U, 0xFFFFFFFFU }, { 0x1C, 0x000000F0U, 0x0000FFFFU },
+  { 0x20, 0x63F06030U, 0xFFFFFFFFU }, { 0x24, 0x0001FFF1U, 0xFFFFFFFFU }
+};
+
 // Registers the Windows driver sets to 0 before it resets the chip, in its order
 STATIC CONST UINT16  mDriverClears[] = {
   0x58, 0x60, 0x68, 0x70, 0x10, 0x5C, 0x58, 0x64, 0x60, 0x6C, 0x68, 0x84, 0x9C, 0x80, 0x98, 0x8C, 0xA4, 0x88, 0xA0
 };
 STATIC CONST UINT16  mDriverClearsLast[] = { 0x360, 0x368, 0x394, 0x39C };
 
-STATIC LOAD_RESULT  mResult;                     // of the run before the operating system starts
+STATIC LOAD_RESULT  mControl;                    // runs before the operating system starts: with our settings
+STATIC LOAD_RESULT  mResult;                     // and with those of Windows
+STATIC UINT32       mTestBar;
 STATIC UINT32       mBar;
+STATIC UINT32       mPortBefore[ARRAY_SIZE (mWindowsPort)];
+STATIC UINT32       mLinkControlBefore;
+STATIC BOOLEAN      mLikeWindows;
+STATIC BOOLEAN      mHandover;
 STATIC UINT32       mBhi;
 STATIC UINT32       mRpCfg;
 STATIC UINT32       mEpCfg;
@@ -432,6 +454,24 @@ FillBuffer (
   MemoryFence ();
 }
 
+/** What the chip holds after a download, for a comparison with munchpeek's log from Windows. **/
+STATIC
+VOID
+DumpChip (
+  VOID
+  )
+{
+  UINT32  Offset;
+  UINT32  Value;
+
+  for (Offset = 0; Offset < CHIP_DUMP_SIZE; Offset += 4) {
+    Value = ChipRead (Offset);
+    if (Value != 0) {
+      Log (L"    bar %03x = %08x\r\n", Offset, Value);
+    }
+  }
+}
+
 /** Ring the doorbell and wait for the boot ROM's verdict.  Same register order as the Windows driver. **/
 STATIC
 LOAD_RESULT
@@ -531,6 +571,9 @@ RunOnce (
   SmmuFaultsLog ();
   PcieErrorsLog (L"root port", mRpCfg);
   PcieErrorsLog (L"chip     ", mEpCfg);
+  if (!mHandover) {
+    DumpChip ();                                 // too long for the screen
+  }
   if (Result.Status == BHI_DONE) {
     LogStart ();
   }
@@ -541,18 +584,63 @@ RunOnce (
   return Result;
 }
 
+/** Set up the root port and the link control of the chip as Windows does.  PortRestore undoes it. **/
+STATIC
+VOID
+PortLikeWindows (
+  VOID
+  )
+{
+  UINTN  I;
+
+  for (I = 0; I < ARRAY_SIZE (mWindowsPort); I++) {
+    mPortBefore[I] = MmioRead32 (mRpCfg + mWindowsPort[I].Offset) & mWindowsPort[I].Mask;
+    MmioWrite32 (mRpCfg + mWindowsPort[I].Offset, mWindowsPort[I].Value);
+  }
+  mLinkControlBefore = MmioRead32 (mEpCfg + CFG_LINK_CONTROL) & 0xFFFFU;
+  MmioWrite32 (mEpCfg + CFG_LINK_CONTROL, mLinkControlBefore | LINK_COMMON_CLOCK);
+  mLikeWindows = TRUE;
+}
+
+STATIC
+VOID
+PortRestore (
+  VOID
+  )
+{
+  UINTN  I;
+
+  if (!mLikeWindows) {
+    return;
+  }
+  if (MmioRead32 (mEpCfg) != 0xFFFFFFFFU) {
+    MmioWrite32 (mEpCfg + CFG_LINK_CONTROL, mLinkControlBefore);
+  }
+  for (I = 0; I < ARRAY_SIZE (mWindowsPort); I++) {
+    MmioWrite32 (mRpCfg + mWindowsPort[I].Offset, mPortBefore[I]);
+  }
+  mLikeWindows = FALSE;
+}
+
 /** Give the chip an address for its registers and let it use the bus. **/
 STATIC
 VOID
 ChipOpen (
-  VOID
+  IN BOOLEAN  LikeWindows
   )
 {
+  mBar = LikeWindows ? WINDOWS_BAR : mTestBar;
+  if (LikeWindows) {
+    PortLikeWindows ();
+  }
   MmioWrite32 (mEpCfg + CFG_BAR0, mBar);
   MmioWrite32 (mEpCfg + CFG_BAR1, 0);
   MmioWrite32 (mEpCfg + CFG_COMMAND, CMD_MEMORY | CMD_BUS_MASTER | CMD_INTX_OFF);
   Log (L"  bar0 %08x cmd %08x rp cmd %08x\r\n", MmioRead32 (mEpCfg + CFG_BAR0), MmioRead32 (mEpCfg + CFG_COMMAND),
        MmioRead32 (mRpCfg + CFG_COMMAND));
+  Log (L"  rp 18 %08x 1c %08x 20 %08x 24 %08x link rp %08x chip %08x\r\n", MmioRead32 (mRpCfg + 0x18),
+       MmioRead32 (mRpCfg + 0x1C), MmioRead32 (mRpCfg + 0x20), MmioRead32 (mRpCfg + 0x24),
+       MmioRead32 (mRpCfg + CFG_LINK_CONTROL), MmioRead32 (mEpCfg + CFG_LINK_CONTROL));
 }
 
 /** Stop the chip, so its buffer can be used for something else, and leave it as the OS expects it: switched off. **/
@@ -567,6 +655,7 @@ ChipClose (
     MmioWrite32 (mEpCfg + CFG_COMMAND, 0);
     MmioWrite32 (mEpCfg + CFG_BAR0, 0);
   }
+  PortRestore ();
   MicroSecondDelay (10000);
 }
 
@@ -635,13 +724,16 @@ WifiLoadSelfTest (
   Log (L"9 firmware load self-test\r\n");
   mRpCfg = RpCfg;
   mEpCfg = EpCfg;
-  mBar   = Bar;
+  mTestBar = Bar;
   if (!GetImageAndBuffer (&Image, &Buffer)) {
     return;
   }
   if (WifiLinkIsUp () && SmmuWifiPasses ()) {
-    ChipOpen ();
-    mResult = RunOnce (L"before the OS starts", 1, Buffer, Image);
+    ChipOpen (FALSE);
+    mControl = RunOnce (L"our settings", 1, Buffer, Image);
+    ChipClose ();
+    ChipOpen (TRUE);
+    mResult = RunOnce (L"settings of Windows", 2, Buffer, Image);
     ChipClose ();
   }
   FreeImageAndBuffer (Image, Buffer);
@@ -657,12 +749,13 @@ HandoverTest (
   IN VOID       *Context
   )
 {
+  mHandover = TRUE;
   LogSwitchToLate ();
   Log (L"MunchPcie: OS handover test\r\n");
   // Without power or the SMMU entry a download would freeze the phone.
   if (WifiLinkIsUp () && SmmuWifiPasses ()) {
-    ChipOpen ();
-    RunOnce (L"during the handover", 2, mHandoverBuffer, mHandoverImage);
+    ChipOpen (TRUE);
+    RunOnce (L"during the handover", 3, mHandoverBuffer, mHandoverImage);
     ChipClose ();
   } else {
     Log (L"  NOT RUN\r\n");
@@ -710,6 +803,8 @@ WifiLoadSelfTestSummary (
   VOID
   )
 {
-  Log (L"self-test result: %a, err %08x dbg1 %08x, %u ms\r\n", Verdict (&mResult), mResult.Error, mResult.Debug1,
-       mResult.Ms);
+  Log (L"self-test, our settings: %a, err %08x dbg1 %08x, %u ms\r\n", Verdict (&mControl), mControl.Error,
+       mControl.Debug1, mControl.Ms);
+  Log (L"self-test, settings of Windows: %a, err %08x dbg1 %08x, %u ms\r\n", Verdict (&mResult), mResult.Error,
+       mResult.Debug1, mResult.Ms);
 }

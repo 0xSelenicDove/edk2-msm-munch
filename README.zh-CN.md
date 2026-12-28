@@ -17,7 +17,7 @@
 | USB-C 主机模式 | 🟢 可用 | 鼠标、键盘、USB 网卡可用（通过 Windows 自带 xHCI 驱动）。USB 设备模式 / 角色切换暂不可用 |
 | 触摸屏 | 🟢 可用 | FocalTech FTS，固件 `MunchTouchDxe` + ACPI `MFTS0001` + Windows 驱动 `munchfts`；顶部边缘约 25 px 较难触到，暂无休眠恢复 |
 | 日期和时间 | 🟢 可用 | `MunchClockDxe` 读取 PMIC RTC 计数器加上 ESP 上的偏移文件；`tools/windows/munch-clock-sync.ps1` 在 Windows 中保持偏移最新 |
-| Wi-Fi | 🟢 可用（新） | QCA6390（PCIe）。固件 `MunchPcieDxe` + ACPI + 高通驱动 1.0.1700（需手动安装，见下文）。仅在一台手机上测试过：5 GHz、Wi-Fi 6、WPA2-Enterprise；长时间使用、休眠和速度尚未测试 |
+| Wi-Fi | 🟢 可用（新） | QCA6390（PCIe）。固件 `MunchPcieDxe` + ACPI + 高通驱动 1.0.1700（需手动安装，见下文）。仅在一台手机上测试过：5 GHz、Wi-Fi 6、WPA2-Enterprise；短时间睡眠后可正常使用；长时间使用、长时间睡眠和速度尚未测试 |
 | 蓝牙 | 🟡 研究中 | 同一颗 QCA6390，走 UART；Windows 驱动依赖 PEP |
 | Windows 电量 / 充电显示 | 🟠 计划中 | 电量计是外置 I2C 芯片，Windows 暂无驱动 |
 | 蜂窝网络 | 🔴 困难 | 外置 SDX55 基带（PCIe/MHI），暂时请用 USB 共享网络或网线 |

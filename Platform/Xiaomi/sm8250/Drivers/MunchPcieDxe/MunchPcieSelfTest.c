@@ -2,8 +2,9 @@
   Firmware download self-test for the QCA6390, independent of Windows.
 
   The Windows driver stops at "MHIDownloadSBL: ERROR - image transfer failed", error 0xEF110000, and that
-  code is not documented.  The same download from here with 512 KB at a low address works.  Windows differs
-  in two ways: it announces only 256 KB, and its buffer is at 0xFFE34000.  The cases try each of them.
+  code is not documented.  The same download from here works, also with Windows' size (256 KB) and address
+  (0xFFE34000).  The driver resets the chip right before the download, so what is left are the settings a chip
+  reset keeps: message interrupts and the PCIe packet size.  The cases try them, and a damaged image.
 
   Do not add a case that removes the chip's SMMU entry: that froze the phone until its watchdog reset it.
 
@@ -25,10 +26,11 @@
 
 #define WINDOWS_IMAGE           L"\\munch-repair\\wlan-1700\\wlanfw20.mbn"
 
-#define LOAD_SIZE               0x80000U         // Linux and Android announce 512 KB
+#define LOAD_SIZE               0x80000U         // the buffer holds what Linux would announce
 #define WINDOWS_LOAD_SIZE       0x40000U         // the Windows driver announces 256 KB
 #define WINDOWS_ADDRESS         0xFFE34000U      // where Windows puts the image
-#define START_TIMEOUT_MS        2000U            // for the loaded code to report in
+#define DAMAGE_OFFSET           0x10000U         // inside the first code segment of the boot loader
+#define START_TIMEOUT_MS        1000U            // for the loaded code to report in
 #define LOAD_TIMEOUT_MS         1000U
 #define PBL_TIMEOUT_MS          500U
 
@@ -39,12 +41,36 @@
 #define CMD_INTX_OFF            BIT10
 #define CFG_BAR0                0x10U
 #define CFG_BAR1                0x14U
-#define CFG_DEVCTL_STATUS       0x78U            // PCIe capability is at 0x70 in both devices
+#define CFG_DEVCAP              0x74U            // PCIe capability is at 0x70 in both devices
+#define DEVCAP_PAYLOAD_MASK     0x7U
+#define CFG_DEVCTL_STATUS       0x78U
+#define DEVCTL_PAYLOAD_SHIFT    5
+#define DEVCTL_PAYLOAD_MASK     0xE0U
 #define DEVSTATUS_ERRORS        0x000F0000U
 #define CFG_EXT_CAP             0x100U
 #define EXT_CAP_AER             0x0001U
 #define AER_UNCORRECTABLE       0x04U
 #define AER_CORRECTABLE         0x10U
+
+// MSI capability of the chip: 32-bit address, per-vector mask
+#define CFG_MSI                 0x50U
+#define CFG_MSI_ADDRESS         0x54U
+#define CFG_MSI_DATA            0x58U
+#define CFG_MSI_MASK            0x5CU
+#define MSI_CAP_ID              0x05U
+#define MSI_ENABLE              BIT16
+#define MSI_16_VECTORS          0x00400000U
+#define MSI_VECTORS_MASK        0x00700000U
+
+// Message interrupts arrive as shared interrupts of the GIC
+#define GICD_BASE               0x17A00000U
+#define GICD_CLRSPI_NSR         0x48U
+#define GICD_ISPENDR            0x200U
+#define GICD_ICPENDR            0x280U
+#define MSI_TARGET              0x17A10040U      // the same in Windows and Android
+#define MSI_COUNT               16U
+#define MSI_BASE_WINDOWS        832U             // what our MADT makes Windows use
+#define MSI_BASE_ANDROID        800U             // what the device tree reserves for this PCIe link
 
 // Chip registers.  Offsets from 0x80000 up go through a 512 KB window.
 #define CHIP_WINDOW_SELECT      0x310CU
@@ -57,6 +83,7 @@
 #define CHIP_INT_ALL_CLEAR      0x01E08228U
 #define CHIP_QFPROM_PWR_CTRL    0x01F8031CU
 #define CHIP_VDD4BLOW           0x4U
+#define CHIP_COOKIE             0x01F80500U
 #define CHIP_WARM_SW_ENTRY      0x01F80504U
 #define CHIP_RESET_CAUSE        0x01F8060CU
 #define MHI_BHIOFF              0x28U
@@ -81,22 +108,16 @@
 #define EXECENV_BOOT_ROM        0U
 
 typedef enum {
-  BufferLow,                                     // wherever the firmware has room
-  BufferWindows,                                 // at WINDOWS_ADDRESS
-  BufferCount
-} LOAD_BUFFER;
-
-typedef enum {
   ImageWindows,
-  ImageBlank,
+  ImageDamaged,                                  // one byte of the boot loader's code is wrong
   ImageCount
 } LOAD_IMAGE;
 
 typedef struct {
   CONST CHAR16  *Name;
   LOAD_IMAGE    Image;
-  LOAD_BUFFER   Buffer;
-  UINT32        Size;
+  UINT32        MsiBase;                         // first interrupt number, 0: message interrupts off
+  BOOLEAN       BigPackets;                      // largest payload both ends support
 } LOAD_CASE;
 
 typedef struct {
@@ -108,11 +129,11 @@ typedef struct {
 } LOAD_RESULT;
 
 STATIC CONST LOAD_CASE  mCases[] = {
-  { L"512 KB, low address",         ImageWindows, BufferLow,     LOAD_SIZE         },
-  { L"256 KB, low address",         ImageWindows, BufferLow,     WINDOWS_LOAD_SIZE },
-  { L"512 KB, Windows address",     ImageWindows, BufferWindows, LOAD_SIZE         },
-  { L"256 KB, Windows address",     ImageWindows, BufferWindows, WINDOWS_LOAD_SIZE },
-  { L"blank 256 KB, low address",   ImageBlank,   BufferLow,     WINDOWS_LOAD_SIZE }
+  { L"as before",                   ImageWindows, 0,                FALSE },
+  { L"interrupts as in Windows",    ImageWindows, MSI_BASE_WINDOWS, FALSE },
+  { L"interrupts as in Android",    ImageWindows, MSI_BASE_ANDROID, FALSE },
+  { L"Windows ints, big packets",   ImageWindows, MSI_BASE_WINDOWS, TRUE  },
+  { L"damaged image",               ImageDamaged, 0,                FALSE }
 };
 
 STATIC LOAD_RESULT  mResults[ARRAY_SIZE (mCases)];
@@ -120,6 +141,8 @@ STATIC UINT32       mBar;
 STATIC UINT32       mBhi;
 STATIC UINT32       mRpCfg;
 STATIC UINT32       mEpCfg;
+STATIC UINT32       mRpPayload;                  // payload size codes before the test
+STATIC UINT32       mEpPayload;
 
 STATIC
 UINT32
@@ -295,6 +318,105 @@ ReadImage (
   return Image;
 }
 
+/** 16 bits, one per message interrupt from Base on: which of them have arrived. **/
+STATIC
+UINT32
+MsiPending (
+  IN UINT32  Base
+  )
+{
+  return (MmioRead32 (GICD_BASE + GICD_ISPENDR + (Base / 32) * 4) >> (Base % 32)) & 0xFFFFU;
+}
+
+STATIC
+VOID
+MsiClear (
+  IN UINT32  Base
+  )
+{
+  UINT32  I;
+
+  for (I = 0; I < MSI_COUNT; I++) {
+    MmioWrite32 (GICD_BASE + GICD_CLRSPI_NSR, Base + I);
+  }
+  MmioWrite32 (GICD_BASE + GICD_ICPENDR + (Base / 32) * 4, 0xFFFFU << (Base % 32));
+}
+
+/** Message interrupts of the chip on (first number Base) or off (Base 0). **/
+STATIC
+VOID
+MsiSetup (
+  IN UINT32  Base
+  )
+{
+  UINT32  Control;
+
+  Control = MmioRead32 (mEpCfg + CFG_MSI);
+  if ((Control & 0xFFU) != MSI_CAP_ID) {
+    Log (L"    no msi capability: %08x\r\n", Control);
+    return;
+  }
+  Control &= ~(MSI_ENABLE | MSI_VECTORS_MASK);
+  MmioWrite32 (mEpCfg + CFG_MSI, Control);
+  if (Base == 0) {
+    return;
+  }
+  MsiClear (Base);
+  MmioWrite32 (mEpCfg + CFG_MSI_ADDRESS, MSI_TARGET);
+  MmioWrite32 (mEpCfg + CFG_MSI_DATA, Base);
+  MmioWrite32 (mEpCfg + CFG_MSI_MASK, 0);
+  MmioWrite32 (mEpCfg + CFG_MSI, Control | MSI_16_VECTORS | MSI_ENABLE);
+}
+
+STATIC
+VOID
+PayloadSet (
+  IN UINT32  Cfg,
+  IN UINT32  Payload
+  )
+{
+  UINT32  Control;
+
+  // Status bits in the upper half are cleared by writing ones: write zeros.
+  Control = MmioRead32 (Cfg + CFG_DEVCTL_STATUS) & 0xFFFFU & ~DEVCTL_PAYLOAD_MASK;
+  MmioWrite32 (Cfg + CFG_DEVCTL_STATUS, Control | (Payload << DEVCTL_PAYLOAD_SHIFT));
+}
+
+STATIC
+UINT32
+PayloadGet (
+  IN UINT32  Cfg
+  )
+{
+  return (MmioRead32 (Cfg + CFG_DEVCTL_STATUS) & DEVCTL_PAYLOAD_MASK) >> DEVCTL_PAYLOAD_SHIFT;
+}
+
+/** Largest payload size code both ends support. **/
+STATIC
+UINT32
+PayloadMax (
+  VOID
+  )
+{
+  UINT32  Root;
+  UINT32  Chip;
+
+  Root = MmioRead32 (mRpCfg + CFG_DEVCAP) & DEVCAP_PAYLOAD_MASK;
+  Chip = MmioRead32 (mEpCfg + CFG_DEVCAP) & DEVCAP_PAYLOAD_MASK;
+  return (Root < Chip) ? Root : Chip;
+}
+
+STATIC
+VOID
+LogLink (
+  VOID
+  )
+{
+  Log (L"    msi %08x %08x %08x devctl rp %04x chip %04x\r\n", MmioRead32 (mEpCfg + CFG_MSI),
+       MmioRead32 (mEpCfg + CFG_MSI_ADDRESS), MmioRead32 (mEpCfg + CFG_MSI_DATA),
+       MmioRead32 (mRpCfg + CFG_DEVCTL_STATUS) & 0xFFFFU, MmioRead32 (mEpCfg + CFG_DEVCTL_STATUS) & 0xFFFFU);
+}
+
 STATIC
 VOID
 FillBuffer (
@@ -355,7 +477,8 @@ LogStart (
     }
     MicroSecondDelay (1000);
   }
-  Log (L"    env %08x after %u ms, mhi status %08x\r\n", Env, Ms, ChipRead (MHI_STATUS));
+  Log (L"    env %08x after %u ms, mhi status %08x cookie %08x entry %08x\r\n", Env, Ms, ChipRead (MHI_STATUS),
+       ChipRead (CHIP_COOKIE), ChipRead (CHIP_WARM_SW_ENTRY));
 }
 
 STATIC
@@ -391,11 +514,15 @@ RunCase (
     return Result;
   }
   FillBuffer (Buffer, Image);
+  PayloadSet (mRpCfg, Case->BigPackets ? PayloadMax () : mRpPayload);
+  PayloadSet (mEpCfg, Case->BigPackets ? PayloadMax () : mEpPayload);
+  MsiSetup (Case->MsiBase);
+  LogLink ();
   PcieErrorsClear (mRpCfg);
   PcieErrorsClear (mEpCfg);
   SmmuFaultsClear ();
 
-  Result = Download ((UINT64)(UINTN)Buffer, Case->Size, Session);
+  Result = Download ((UINT64)(UINTN)Buffer, WINDOWS_LOAD_SIZE, Session);
 
   Log (L"    %a after %u ms: err %08x dbg %08x %08x %08x\r\n", Verdict (&Result), Result.Ms, Result.Error,
        Result.Debug1, ChipRead (mBhi + BHI_ERRDBG2), ChipRead (mBhi + BHI_ERRDBG3));
@@ -405,6 +532,11 @@ RunCase (
   if (Result.Status == BHI_DONE) {
     LogStart ();
   }
+  if (Case->MsiBase != 0) {
+    Log (L"    interrupts arrived: %04x\r\n", MsiPending (Case->MsiBase));
+    MsiSetup (0);
+    MsiClear (Case->MsiBase);
+  }
   LogFlush ();
   return Result;
 }
@@ -412,7 +544,7 @@ RunCase (
 STATIC
 VOID
 RunAll (
-  IN UINT8  *Buffers[BufferCount],
+  IN UINT8  *Buffer,
   IN UINT8  *Images[ImageCount]
   )
 {
@@ -423,8 +555,8 @@ RunAll (
       Log (L"  chip is gone from the bus: stop\r\n");
       return;
     }
-    if ((Images[mCases[I].Image] != NULL) && (Buffers[mCases[I].Buffer] != NULL)) {
-      mResults[I] = RunCase (&mCases[I], (UINT32)I + 1, Buffers[mCases[I].Buffer], Images[mCases[I].Image]);
+    if (Images[mCases[I].Image] != NULL) {
+      mResults[I] = RunCase (&mCases[I], (UINT32)I + 1, Buffer, Images[mCases[I].Image]);
     }
   }
 }
@@ -454,30 +586,42 @@ WifiLoadSelfTest (
   IN UINT32  Bar
   )
 {
-  UINT8  *Buffers[BufferCount];
+  UINT8  *Buffer;
   UINT8  *Images[ImageCount];
   UINTN  I;
 
   Log (L"9 firmware load self-test\r\n");
-  mRpCfg = RpCfg;
-  mEpCfg = EpCfg;
-  mBar   = Bar;
+  mRpCfg     = RpCfg;
+  mEpCfg     = EpCfg;
+  mBar       = Bar;
+  mRpPayload = PayloadGet (RpCfg);
+  mEpPayload = PayloadGet (EpCfg);
 
-  Buffers[BufferWindows] = GetBuffer (AllocateAddress, WINDOWS_ADDRESS);
-  Buffers[BufferLow]     = GetBuffer (AllocateMaxAddress, MAX_UINT32);
-  Images[ImageWindows]   = ReadImage (WINDOWS_IMAGE);
-  Images[ImageBlank]     = AllocateZeroPool (LOAD_SIZE);
+  Buffer = GetBuffer (AllocateAddress, WINDOWS_ADDRESS);
+  if (Buffer == NULL) {
+    Buffer = GetBuffer (AllocateMaxAddress, MAX_UINT32);
+  }
+  if (Buffer == NULL) {
+    return;
+  }
+  Images[ImageWindows] = ReadImage (WINDOWS_IMAGE);
+  Images[ImageDamaged] = (Images[ImageWindows] != NULL) ? AllocateCopyPool (LOAD_SIZE, Images[ImageWindows]) : NULL;
+  if (Images[ImageDamaged] != NULL) {
+    Images[ImageDamaged][DAMAGE_OFFSET] ^= 0xFFU;
+  }
 
   MmioWrite32 (EpCfg + CFG_BAR0, Bar);
   MmioWrite32 (EpCfg + CFG_BAR1, 0);
   MmioWrite32 (EpCfg + CFG_COMMAND, CMD_MEMORY | CMD_BUS_MASTER | CMD_INTX_OFF);
   Log (L"  bar0 %08x cmd %08x rp cmd %08x\r\n", MmioRead32 (EpCfg + CFG_BAR0), MmioRead32 (EpCfg + CFG_COMMAND),
        MmioRead32 (RpCfg + CFG_COMMAND));
+  Log (L"  devcap rp %08x chip %08x\r\n", MmioRead32 (RpCfg + CFG_DEVCAP), MmioRead32 (EpCfg + CFG_DEVCAP));
   LogFlush ();
 
-  RunAll (Buffers, Images);
+  RunAll (Buffer, Images);
+  PayloadSet (RpCfg, mRpPayload);
 
-  // Stop the chip before its buffers are given back.
+  // Stop the chip before its buffer is given back.
   if (MmioRead32 (EpCfg) != 0xFFFFFFFFU) {
     ChipReset ();
     MmioWrite32 (EpCfg + CFG_COMMAND, 0);
@@ -489,11 +633,7 @@ WifiLoadSelfTest (
       FreePool (Images[I]);
     }
   }
-  for (I = 0; I < BufferCount; I++) {
-    if (Buffers[I] != NULL) {
-      gBS->FreePages ((EFI_PHYSICAL_ADDRESS)(UINTN)Buffers[I], EFI_SIZE_TO_PAGES (LOAD_SIZE));
-    }
-  }
+  gBS->FreePages ((EFI_PHYSICAL_ADDRESS)(UINTN)Buffer, EFI_SIZE_TO_PAGES (LOAD_SIZE));
   LogFlush ();
 }
 

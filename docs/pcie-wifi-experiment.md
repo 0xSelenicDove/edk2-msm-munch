@@ -198,3 +198,26 @@ download it waits up to 2 s for the execution environment to change.
 * 256 KB fails at the low address: the size is the cause.
 * Only 0xFFE34000 fails: that memory is the cause.
 * All four load: the cause is something else the Windows driver does (reset sequence, MSI, power saving).
+
+**Result of the second version (f66e984):** all four load in 339 ms, without SMMU or AER errors. The blank image is
+refused after 170 ms with `EF128100` and its address and size in `DBG1`/`DBG3`. After a good download the execution
+environment stays 0 for 2 s, so it is still unknown whether the loaded code starts.
+
+Ruled out as the cause of the failure in Windows: image size, memory address, cache coherency, and a damaged firmware
+file (Windows' `System32\drivers\wlanfw20.mbn` is identical to the tested one). The driver resets the chip about 20 ms
+before the download, so its earlier register writes are unlikely to matter. PCI configuration (MSI, payload size) and
+the host side survive that reset.
+
+**MSI numbers do not match this link.** The MSI frame in `Silicon/Qualcomm/sm8250/AcpiTables/Madt` starts at INTID 832,
+and the Windows driver logs `endpoint base data = 0x340` (832). Android's device tree reserves 800-831 for pcie0 (the
+Wi-Fi link), 832-863 for pcie1 and 864-895 for pcie2, all with the same target address 0x17A10040. Not proven to
+matter for the download.
+
+**Third version:** 256 KB at 0xFFE34000 each time: MSI off, MSI from 832 (Windows), MSI from 800 (Android), MSI from 832
+plus the largest shared payload size, and an image with one flipped byte. It logs which interrupts became pending in
+the GIC, then turns MSI off, clears them and restores the payload size.
+
+* An MSI case fails with `EF110000`: interrupts are the cause. If only 832 fails, the MADT base is wrong for pcie0.
+* Only the larger payload fails: packet size is the cause.
+* The damaged image gives `EF110000` with `DBG` 0: in Windows the chip receives wrong contents.
+* None of these: look at the host side in Windows (configuration registers, memory attributes, `_CCA`).

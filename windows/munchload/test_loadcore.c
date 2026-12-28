@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "loadcore.h"
+#include "../../Platform/Xiaomi/sm8250/Drivers/MunchPcieDxe/MunchPowerDump.h"
 
 #define CHECK(x) do { if (!(x)) { printf("  FAIL line %d: %s\n", __LINE__, #x); mFailed = 1; } } while (0)
 #define LOAD_US 339000U
@@ -18,8 +19,23 @@ static U32  mGcc[0x91000 / 4], mPort[0x400], mChip[0x400], mSmmu[0x100000 / 4], 
 static U64  mNow, mDoorbell, mLoseLinkAt;
 static int  mFailed, mMapped, mFilled[BufferCount], mOutcome, mDownloads, mRunning, mMapFails, mFillFails, mBarStuck;
 static int  mStalled, mChipOnce, mCleared74, mPulses, mSessions[8], mUsed[8], mBusyWait[8];
+static unsigned int mLowRails, mRestorable;            // supplies that are low, and how many of them can be restored
+static int  mDumps, mRestores, mFixes;
 static char mLog[200000];
 static size_t mLength, mFlushed;
+
+void PowerDump(void) { mDumps++; LoadLog("power dump\n"); }
+unsigned int PowerCountLowRails(void) { return mLowRails; }
+unsigned int PowerRestoreLowRails(void)
+{
+    CHECK(mLowRails != 0 && mDownloads == 3);           // never without need
+    mRestores++;
+    mLowRails -= mRestorable;
+    if (mFixes && mLowRails == 0) {
+        mOutcome = Loads;
+    }
+    return mRestorable;
+}
 
 static int LinkUp(void) { return (mPort[0x80 / 4] & 0x20000000U) != 0; }
 
@@ -173,7 +189,7 @@ static void Reset(void)
     memset(mFilled, 0, sizeof(mFilled)); memset(mUsed, 0, sizeof(mUsed)); memset(mBusyWait, 0, sizeof(mBusyWait));
     mNow = 5000000; mDoorbell = mLoseLinkAt = 0; mLength = mFlushed = 0; mLog[0] = 0;
     mMapped = mDownloads = mRunning = mMapFails = mFillFails = mBarStuck = mStalled = mChipOnce = mCleared74 = mPulses = 0;
-    mOutcome = Loads;
+    mOutcome = Loads; mLowRails = mRestorable = 0; mDumps = mRestores = mFixes = 0;
     mGcc[0x6B004 / 4] = 0xF8282000U; mGcc[0x6B014 / 4] = mGcc[0x6B01C / 4] = 0x220;
     mPort[0] = 0x010B17CBU; mPort[1] = 0x00100407U; mPort[6] = 0x00010100U; mPort[8] = 0x63F06030U;
     mPort[0x44 / 4] = 8; mPort[0x80 / 4] = 0xB0120008U; mPort[0x100 / 4] = 0x14820001U;
@@ -193,7 +209,7 @@ static void CheckRestored(U32 Command, U32 Bar, U32 ChipPower, U32 PortPower)
 
 static int Has(const char *Text) { return strstr(mLog, Text) != NULL; }
 
-static void Refused(const char *Text) { CHECK(LoadRun() == 1); CHECK(Has(Text) && !mChipOnce && mDownloads == 0); }
+static void Refused(const char *Text) { CHECK(LoadRun() == 1); CHECK(mRestores == 0 && mDumps == 0); CHECK(Has(Text) && !mChipOnce && mDownloads == 0); }
 
 static void TestLoads(void)
 {
@@ -203,6 +219,7 @@ static void TestLoads(void)
     CHECK(mDownloads == 3 && Has("result 1: LOADED after 339 ms") && Has("result 3: LOADED") && Has("finished\n"));
     for (I = 1; I <= 3; I++) { CHECK(mSessions[I] == I && mUsed[I] == (I == 2 ? BufferCached : BufferUncached)); }
     CHECK(mBusyWait[1] && mBusyWait[2] && !mStalled);
+    CHECK(mDumps == 1 && mRestores == 0 && Has("low supplies: 0"));
     CHECK(mPulses == 7);                           // the last one stops the loaded code
     CheckRestored(0x400, 0x63F00004U, 8, 8);
 }
@@ -211,6 +228,21 @@ static void TestLikeWindows(void)
     mOutcome = LikeWindows;
     CHECK(LoadRun() == 1);
     CHECK(mDownloads == 3 && Has("result 1: FAILED") && Has("status ffffffff err ef110000") && Has("result 3: FAILED"));
+    CheckRestored(0x400, 0x63F00004U, 8, 8);
+}
+static void TestLowSupply(void)
+{
+    mOutcome = LikeWindows; mLowRails = 2; mRestorable = 2; mFixes = 1;
+    CHECK(LoadRun() == 1);
+    CHECK(mDownloads == 4 && mRestores == 1 && mDumps == 2 && Has("low supplies: 2") && Has("restored 2, still low: 0"));
+    CHECK(Has("result 3: FAILED") && Has("result 4: LOADED after 339 ms") && mUsed[4] == BufferUncached);
+    CheckRestored(0x400, 0x63F00004U, 8, 8);
+}
+static void TestSupplyStaysLow(void)
+{
+    mOutcome = LikeWindows; mLowRails = 1;
+    CHECK(LoadRun() == 1);
+    CHECK(mDownloads == 3 && mRestores == 1 && Has("restored 0, still low: 1"));
     CheckRestored(0x400, 0x63F00004U, 8, 8);
 }
 static void TestNoAnswer(void)
@@ -248,8 +280,9 @@ static void TestNoBuffer(void)
 }
 static void TestLinkLostWhileLoading(void)
 {
-    mLoseLinkAt = mNow + 400000;
+    mLoseLinkAt = mNow + 400000; mLowRails = mRestorable = 1;
     CHECK(LoadRun() == 0);
+    CHECK(mRestores == 0);
     CHECK(mDownloads == 1 && Has("LINK DOWN") && Has("result 1: link lost") && Has("buffers kept"));
 }
 static void TestLinkLostInReset(void)
@@ -269,7 +302,7 @@ static void TestBadBhi(void)
 int main(void)
 {
     static void (*const Tests[])(void) = {
-        TestLoads, TestLikeWindows, TestNoAnswer, TestNoPower, TestClockOff, TestNoLink, TestOtherWindow, TestOtherBuses,
+        TestLoads, TestLikeWindows, TestLowSupply, TestSupplyStaysLow, TestNoAnswer, TestNoPower, TestClockOff, TestNoLink, TestOtherWindow, TestOtherBuses,
         TestNoEntry, TestBlockedEntry, TestTranslation, TestInUse, TestNoChip, TestMapFails, TestBarStuck,
         TestSleepingDevices, TestNoBuffer, TestLinkLostWhileLoading, TestLinkLostInReset, TestBadBhi
     };

@@ -8,9 +8,10 @@
 #include <ntifs.h>                                // ntddk.h plus ZwFlushBuffersFile
 #include <ntstrsafe.h>
 #include "loadcore.h"
+#include "../../Platform/Xiaomi/sm8250/Drivers/MunchPcieDxe/MunchPowerDump.h"
 
 #define POOL_TAG        'daoL'
-#define LOG_CAPACITY    (64 * 1024)
+#define LOG_CAPACITY    (256 * 1024)
 #define LINE_CAPACITY   256
 #define HIGHEST_ADDRESS 0xFFFFFFFFULL             // the port passes on 32-bit addresses in every working test
 #define TICK_100NS      10000                     // 1 ms
@@ -31,6 +32,10 @@ static const WINDOW mWindows[RegionCount] = {
     { 0x60000000, 0x1000, PAGE_READWRITE | PAGE_NOCACHE },     // RegionRootPort
     { 0x60100000, 0x1000, PAGE_READWRITE | PAGE_NOCACHE },     // RegionChip
     { 0x15000000, 0x100000, PAGE_READONLY | PAGE_NOCACHE },    // RegionSmmu
+    { 0x0F900000, 0x80000, PAGE_READONLY | PAGE_NOCACHE },     // RegionPins
+    { 0x18220000, 0x3000, PAGE_READWRITE | PAGE_NOCACHE },     // RegionRsc
+    { 0x0C440000, 0x2000, PAGE_READONLY | PAGE_NOCACHE },      // RegionArbiter
+    { 0x0E600000, 0x10000, PAGE_READWRITE | PAGE_NOCACHE },    // RegionObserver
     { 0, 0x100000, PAGE_READWRITE | PAGE_NOCACHE },            // RegionBar: address from LoadMapBar
 };
 
@@ -62,6 +67,59 @@ void LoadWrite(LOAD_REGION Region, U32 Offset, U32 Value)
     if (ValidOffset(Region, Offset) && (mWindows[Region].Protection & PAGE_READWRITE) != 0) {
         WRITE_REGISTER_ULONG((PULONG)(mMapped[Region] + Offset), Value);
     }
+}
+
+// MunchPowerDump.c works with physical addresses.
+static LOAD_REGION FindRegion(unsigned int Address)
+{
+    ULONG I;
+
+    for (I = 0; I < RegionBar; I++) {
+        if (Address >= mWindows[I].Address && Address - mWindows[I].Address < mWindows[I].Size) {
+            break;
+        }
+    }
+    return (LOAD_REGION)I;                        // RegionBar if there is none
+}
+
+unsigned int PowerRead(unsigned int Address)
+{
+    LOAD_REGION Region = FindRegion(Address);
+
+    if (Region == RegionBar) {
+        LoadLog("no region for %08x\n", Address);
+        return 0xFFFFFFFF;
+    }
+    return LoadRead(Region, Address - (U32)mWindows[Region].Address);
+}
+
+void PowerWrite(unsigned int Address, unsigned int Value)
+{
+    LOAD_REGION Region = FindRegion(Address);
+
+    if (Region == RegionRsc || Region == RegionObserver) {
+        LoadWrite(Region, Address - (U32)mWindows[Region].Address, Value);
+    }
+}
+
+void PowerDelayUs(unsigned int Us)
+{
+    if (Us >= 1000) {
+        LoadSleepMs(Us / 1000);
+    } else {
+        KeStallExecutionProcessor(Us);
+    }
+}
+
+void PowerLog(const char *Name, unsigned int Number, const unsigned int *Values, unsigned int Count)
+{
+    unsigned int I;
+
+    LoadLog("power %s %x:", Name, Number);
+    for (I = 0; I < Count; I++) {
+        LoadLog(" %02x", Values[I]);
+    }
+    LoadLog("\n");
 }
 
 static BOOLEAN MapRegion(LOAD_REGION Region, ULONG64 Address)

@@ -25,6 +25,7 @@
 
 #include "MunchPcieSelfTest.h"
 #include "MunchPcieSmmu.h"
+#include "MunchPowerDump.h"
 
 #define WINDOWS_IMAGE           L"\\munch-repair\\wlan-1700\\wlanfw20.mbn"
 
@@ -634,6 +635,9 @@ RunOnce (
   LogFlush ();
   DriverStartUp (StartUp);
   LogDriverRegisters ();
+  if (Session == 1) {
+    PowerDump ();                                // for a comparison with munchload's log from Windows
+  }
   LogFlush ();
   ChipResetLikeDriver ();
   Result = Download ((UINT64)(UINTN)Buffer, WINDOWS_LOAD_SIZE, Session);

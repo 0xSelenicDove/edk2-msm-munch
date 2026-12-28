@@ -7,6 +7,7 @@ on:
     paths:
       - "windows/munchpeek/**"
       - "windows/munchload/**"
+      - "Platform/Xiaomi/sm8250/Drivers/MunchPcieDxe/MunchPowerDump.*"
       - ".github/workflows/build-munchpeek.yml"
 
 jobs:
@@ -17,12 +18,13 @@ jobs:
         include:
           - { tool: munchpeek, core: peekcore, define: PEEK_HOST_TEST }
           - { tool: munchload, core: loadcore, define: LOAD_HOST_TEST }
+          - { tool: munchload, core: powerdump, define: LOAD_HOST_TEST }
     steps:
       - uses: actions/checkout@v4
       - name: Test the rules
         working-directory: windows/${{ matrix.tool }}
         run: |
-          cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -D${{ matrix.define }} -o /tmp/t test_${{ matrix.core }}.c ${{ matrix.core }}.c
+          cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -D${{ matrix.define }} -o /tmp/t test_${{ matrix.core }}.c ${{ matrix.core == 'powerdump' && '../../Platform/Xiaomi/sm8250/Drivers/MunchPcieDxe/MunchPowerDump.c' || format('{0}.c', matrix.core) }}
           /tmp/t
 
   build:

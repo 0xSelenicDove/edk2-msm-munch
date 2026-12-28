@@ -309,3 +309,14 @@ are not the cause.
 self-test's control case while the Wi-Fi device is disabled: with an uncached buffer, with a cached one, and with the
 processor sleeping while it waits. If it loads, the cause is in how the Qualcomm driver works; if it fails, it is in the
 state Windows puts the phone in. It checks power, link, SMMU and the root port first and stops if anything differs.
+
+**Result (munchload, b7c7f57): the Qualcomm driver is not the cause.** With that driver switched off, our own download
+inside Windows fails in the same way: `EF110000` after 232-233 ms, `BHI_STATUS` `FFFFFFFF`, debug registers 0, with
+uncached and cached memory, busy waiting or sleeping. The image in memory is correct, there are no SMMU or PCIe errors,
+and the firmware had loaded the same file three times in the same boot. Something in the state of the phone under
+Windows breaks the download.
+
+**Next: compare that state.** `MunchPowerDump.c` logs the PMIC's supplies and clock buffers, the requests stored in the
+power controller's mailboxes, the PCIe clocks and the chip's pins. The self-test logs it (`munch-pcie.log`, lines
+starting with `power`) and so does munchload (`munch-load.log`). If a supply of the chip is lower than MunchPcieDxe
+asked for, munchload asks again and repeats the download once.

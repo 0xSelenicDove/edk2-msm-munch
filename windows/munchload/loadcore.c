@@ -5,9 +5,13 @@
  * power, the link is up, the port is set up as Windows leaves it, nobody else uses the chip, and the SMMU lets the
  * chip reach memory.  If anything is different it stops: a wrong access can freeze the phone.
  *
+ * It logs the supplies, clocks and pins as the firmware self-test does.  If a supply of the chip is lower than the
+ * firmware asked for, it asks for the same again and repeats the download once.
+ *
  * The register sequence is the one that loads in the firmware self-test (MunchPcieSelfTest.c, test 1).
  */
 #include "loadcore.h"
+#include "../../Platform/Xiaomi/sm8250/Drivers/MunchPcieDxe/MunchPowerDump.h"
 
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 #define NO_ANSWER           0xFFFFFFFFU
@@ -125,6 +129,7 @@ static const TEST mTests[] = {
     { "cached buffer", BufferCached, 1 },
     { "uncached buffer, sleeping while it loads", BufferUncached, 0 },
 };
+static const TEST mRestoredTest = { "after restoring the supply", BufferUncached, 1 };
 
 // Without these the controller does not answer: slv_q2a, slv_axi, mstr_axi, cfg_ahb
 static const U32 mNeededClocks[] = { 0x6B010, 0x6B014, 0x6B01C, 0x6B024 };
@@ -551,6 +556,26 @@ static void RunTest(U32 Number, const TEST *Test)
     LoadFlush();
 }
 
+// Repeat the download if a supply of the chip was low and could be restored.
+static void RunRestoredTest(void)
+{
+    U32 Low = PowerCountLowRails();
+    U32 Restored;
+
+    LoadLog("low supplies: %u\n", Low);
+    LoadFlush();
+    if (Low == 0) {
+        return;
+    }
+    Restored = PowerRestoreLowRails();
+    LoadLog("restored %u, still low: %u\n", Restored, PowerCountLowRails());
+    PowerDump();
+    LoadFlush();
+    if (Restored != 0) {
+        RunTest(COUNT(mTests) + 1, &mRestoredTest);
+    }
+}
+
 int LoadRun(void)
 {
     SAVED Saved;
@@ -564,8 +589,13 @@ int LoadRun(void)
         return 1;
     }
     if (SwitchOn(&Saved)) {
+        PowerDump();
+        LoadFlush();
         for (I = 0; I < COUNT(mTests) && !mLost; I++) {
             RunTest(I + 1, &mTests[I]);
+        }
+        if (!mLost) {
+            RunRestoredTest();
         }
         LoadLog("resetting the chip\n");
         LoadFlush();

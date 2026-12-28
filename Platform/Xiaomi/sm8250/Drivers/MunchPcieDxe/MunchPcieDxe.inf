@@ -12,6 +12,9 @@
   MunchPcieSelfTest.h
   MunchPcieSmmu.c
   MunchPcieSmmu.h
+  MunchPciePower.c
+  MunchPowerDump.c
+  MunchPowerDump.h
 
 [Packages]
   MdePkg/MdePkg.dec

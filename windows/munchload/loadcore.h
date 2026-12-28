@@ -19,6 +19,10 @@ typedef enum {
     RegionRootPort,   // configuration space of the PCIe port
     RegionChip,       // configuration space of the Wi-Fi chip
     RegionSmmu,       // apps SMMU, read only
+    RegionPins,       // pin controller, read only
+    RegionRsc,        // mailboxes of the power controller
+    RegionArbiter,    // PMIC arbiter: which channel belongs to what, read only
+    RegionObserver,   // PMIC arbiter: channels for reading
     RegionBar,        // registers of the Wi-Fi chip, after LoadMapBar
     RegionCount
 } LOAD_REGION;

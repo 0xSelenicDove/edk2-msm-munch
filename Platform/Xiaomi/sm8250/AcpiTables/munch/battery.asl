@@ -5,11 +5,11 @@
 //
 //   QUP wrapper 2, serial engine 2 ("SE16", 0x888000), GPIO 48/49, I2C address 0x55
 //
-// The charger input state comes from the PM8150B (SPMI slave 2, peripheral 0x11) through the PMIC
-// arbiter, using the register helpers of GED0 (power_button.asl).
+// The charger state comes from the PM8150B (SPMI slave 2) through the PMIC arbiter, using the
+// register helpers of GED0 (power_button.asl).  GED0 also takes the charger's interrupts and
+// notifies both devices below, so Windows sees the cable going in or out at once.
 //
-// Everything here is read-only for the gauge and the charger: charging itself is not changed.
-// There is no interrupt for a change yet, so Windows sees one when it next polls _BST.
+// Everything here is read-only for the gauge and the charging settings.
 //
 // Register layout: Linux gcc-sm8250.c, i2c-qcom-geni.c and Xiaomi's bq27z561_fg_munch.c.
 
@@ -19,8 +19,10 @@ Device (ADP1)
     Name (_UID, Zero)
     Name (_PCL, Package () { \_SB })
 
-    // Arbiter channel of the charger's power path block.  Ones = not found.
-    Name (CAPD, Ones)
+    // Arbiter channels of the charger's battery side, power path and USB input.  Ones = not found.
+    Name (CH10, Ones)
+    Name (CH11, Ones)
+    Name (CH13, Ones)
     // Last state given to Windows.
     Name (LAST, Zero)
 
@@ -41,34 +43,58 @@ Device (ADP1)
         Local1 = Zero
         While (Local1 < Local0)
         {
-            If ((\_SB.GED0.RD32 (0x0C440900 + (Local1 << 2)) & 0x000FFF00) == 0x00021100)
-            {
-                CAPD = Local1
-                Break
-            }
+            Local2 = \_SB.GED0.RD32 (0x0C440900 + (Local1 << 2)) & 0x000FFF00
+            If (Local2 == 0x00021000)     { CH10 = Local1 }
+            ElseIf (Local2 == 0x00021100) { CH11 = Local1 }
+            ElseIf (Local2 == 0x00021300) { CH13 = Local1 }
             Local1++
         }
+    }
+
+    // Read a charger register.  Arg0 = channel, Arg1 = register.  Returns Ones if unknown.
+    Method (CRD, 2, Serialized)
+    {
+        If (Arg0 == Ones)
+        {
+            Return (Ones)
+        }
+        Return (\_SB.GED0.SPRD (Arg0, Arg1))
+    }
+
+    // One if there is surely no cable power.  This follows the cable faster than anything else.
+    Method (NOVB, 0, Serialized)
+    {
+        // USB input interrupt levels (0x1310), bit 4: plugged in.
+        Return ((CRD (CH13, 0x10) & 0x10) == Zero)
     }
 
     // One if the phone runs from its USB input, Zero if not or unknown.
     Method (ACIN, 0, Serialized)
     {
-        If (CAPD == Ones)
+        If (NOVB ())
         {
             Return (Zero)
         }
-        Local0 = 0x0E600000 + (CAPD << 7)
-        \_SB.GED0.WR32 (Local0, 0x080000B0)     // read one byte of POWER_PATH_STATUS (0x110B)
-        If (\_SB.GED0.SPWT (Local0) == Zero)
-        {
-            Return (Zero)
-        }
-        // Bit 4: USB input in use.  Bit 0: input valid.
-        If ((\_SB.GED0.RD32 (Local0 + 0x18) & 0x11) == 0x11)
+        // POWER_PATH_STATUS (0x110B), bit 4: USB input in use, bit 0: input valid.
+        Local0 = CRD (CH11, 0x0B)
+        If ((Local0 != Ones) && ((Local0 & 0x11) == 0x11))
         {
             Return (One)
         }
         Return (Zero)
+    }
+
+    // One if the charger says it is charging the battery.
+    Method (CHGG, 0, Serialized)
+    {
+        // BATTERY_CHARGER_STATUS_1 (0x1006), bits 0-2: 1 trickle, 2 pre, 3 full on, 4 taper.
+        Local0 = CRD (CH10, 0x06)
+        If (Local0 == Ones)
+        {
+            Return (Zero)
+        }
+        Local0 &= 0x07
+        Return ((Local0 >= One) && (Local0 <= 0x04))
     }
 
     Method (_PSR, 0, Serialized)
@@ -286,6 +312,9 @@ Device (BAT0)
         "Xiaomi"                                // 19 maker
     })
 
+    // Last voltage read, in mV.
+    Name (BVLT, Zero)
+
     Name (BSTP, Package () { Zero, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF })
 
     Method (_INI, 0, Serialized)
@@ -326,10 +355,10 @@ Device (BAT0)
         BSTP [3] = 0xFFFFFFFF
         If (RDY == Zero) { Return (BSTP) }
 
-        Local0 = GRED (0x08)                    // mV
+        BVLT = GRED (0x08)                      // mV
         Local1 = GRED (0x0C)                    // mA, signed, positive = charging
         Local2 = GRED (0x10)                    // mAh left
-        If ((Local0 == GERR) || (Local1 == GERR) || (Local2 == GERR))
+        If ((BVLT == GERR) || (Local1 == GERR) || (Local2 == GERR))
         {
             Return (BSTP)
         }
@@ -349,17 +378,32 @@ Device (BAT0)
             Notify (\_SB.ADP1, 0x80)
         }
 
-        If ((Local1 < 50) && Local4)
+        // The charger knows first: the gauge's current lags behind the cable.
+        Local5 = One                            // discharging
+        If (\_SB.ADP1.NOVB () == Zero)
         {
-            Local5 = Zero                       // plugged in and full
+            If (Local4 && \_SB.ADP1.CHGG ())
+            {
+                Local5 = 0x02                   // charging
+            }
+            ElseIf (Local4 && (Local1 < 50))
+            {
+                Local5 = Zero                   // plugged in and full
+            }
+            ElseIf (Local3 && (Local1 >= 50))
+            {
+                Local5 = 0x02
+            }
         }
-        ElseIf ((Local1 >= 50) && Local3)
+
+        // mW, or unknown while the measured current still has the old direction.
+        Local0 = (Local1 * BVLT) / 1000
+        If (Local1 >= 50)
         {
-            Local5 = 0x02                       // charging
-        }
-        Else
-        {
-            Local5 = One                        // discharging
+            If ((Local5 == 0x02) != (Local3 == One))
+            {
+                Local0 = 0xFFFFFFFF
+            }
         }
 
         // The full capacity was read at boot, so the level may drift just past it.
@@ -368,9 +412,9 @@ Device (BAT0)
         If (Local6 > Local7) { Local6 = Local7 }
 
         BSTP [0] = Local5
-        BSTP [1] = (Local1 * Local0) / 1000
+        BSTP [1] = Local0
         BSTP [2] = Local6
-        BSTP [3] = Local0
+        BSTP [3] = BVLT
         Return (BSTP)
     }
 

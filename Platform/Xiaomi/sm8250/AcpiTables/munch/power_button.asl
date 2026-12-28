@@ -5,6 +5,9 @@
 // SPMI/PMIC drivers, which are not installed here.  Instead Windows' inbox Generic Event Device
 // takes the PMIC arbiter interrupt, and _EVT clears it and notifies a standard power button.
 //
+// The charger (PM8150B, SPMI slave 2) shares that interrupt line, so its two interrupts are handled
+// here as well.  They tell Windows to read the battery and charger state again (battery.asl).
+//
 //   PMIC arbiter interrupt -> PDC pin 1 -> SPI 481 -> GSIV 0x201 (level, active high)
 //
 // Register layout: PMIC arbiter v5, as in Linux spmi-pmic-arb.c and qcom-pdc.c.
@@ -26,6 +29,9 @@ Device (GED0)
 
     // Arbiter channel (APID) of the power-on block.  Ones = not found, button disabled.
     Name (PAPD, Ones)
+    // The same for the charger's battery side (0x10) and USB input (0x13).  Ones = no interrupt.
+    Name (CAPD, Ones)
+    Name (UAPD, Ones)
 
     Method (RD32, 1, Serialized)
     {
@@ -59,25 +65,75 @@ Device (GED0)
         Return (Zero)
     }
 
-    // Write one byte of the power-on block.  Arg0 = register, Arg1 = value.
-    Method (SPWR, 2, Serialized)
+    // Read one byte.  Arg0 = channel, Arg1 = register.  Returns Ones on failure.
+    Method (SPRD, 2, Serialized)
     {
-        Local0 = 0x0C600000 + (PAPD << 16)
-        WR32 (Local0 + 0x10, Arg1)
-        WR32 (Local0, Arg0 << 4)
+        Local0 = 0x0E600000 + (Arg0 << 7)
+        WR32 (Local0, 0x08000000 | (Arg1 << 4))
+        If (SPWT (Local0) == Zero)
+        {
+            Return (Ones)
+        }
+        Return (RD32 (Local0 + 0x18) & 0xFF)
+    }
+
+    // Write one byte.  Arg0 = channel, Arg1 = register, Arg2 = value.
+    Method (SPWR, 3, Serialized)
+    {
+        Local0 = 0x0C600000 + (Arg0 << 16)
+        WR32 (Local0 + 0x10, Arg2)
+        WR32 (Local0, Arg1 << 4)
         Return (SPWT (Local0))
     }
 
-    // Change bit 0 of a power-on block register.  Arg0 = register, Arg1 = new bit.
-    Method (SPB0, 2, Serialized)
+    // Change some bits.  Arg0 = channel, Arg1 = register, Arg2 = mask, Arg3 = new bits.
+    Method (SPBT, 4, Serialized)
     {
-        Local0 = 0x0E600000 + (PAPD << 7)
-        WR32 (Local0, 0x08000000 | (Arg0 << 4))
-        If (SPWT (Local0) == Zero)
+        Local0 = SPRD (Arg0, Arg1)
+        If (Local0 == Ones)
         {
             Return (Zero)
         }
-        Return (SPWR (Arg0, (RD32 (Local0 + 0x18) & 0xFE) | Arg1))
+        Return (SPWR (Arg0, Arg1, (Local0 & (0xFF ^ Arg2)) | Arg3))
+    }
+
+    // Mask a whole block, then prepare one edge interrupt and drop anything left over.
+    // Arg0 = channel, Arg1 = interrupt bit, Arg2 = also on the falling edge.
+    Method (IRQP, 3, Serialized)
+    {
+        If (SPWR (Arg0, 0x16, 0xFF) == Zero)       { Return (Zero) }  // EN_CLR
+        If (SPBT (Arg0, 0x11, Arg1, Arg1) == Zero) { Return (Zero) }  // SET_TYPE: edge
+        If (SPBT (Arg0, 0x12, Arg1, Arg1) == Zero) { Return (Zero) }  // POLARITY_HIGH: rising
+        Local0 = Zero
+        If (Arg2) { Local0 = Arg1 }
+        If (SPBT (Arg0, 0x13, Arg1, Local0) == Zero) { Return (Zero) } // POLARITY_LOW: falling
+        SPWR (Arg0, 0x14, 0xFF)                                       // LATCHED_CLR
+        WR32 (0x0C600108 + (Arg0 << 16), 0xFF)                        // arbiter IRQ_CLEAR
+        Return (One)
+    }
+
+    // Let a prepared interrupt through.  Arg0 = channel, Arg1 = interrupt bit.
+    Method (IRQE, 2, Serialized)
+    {
+        WR32 (0x0C600100 + (Arg0 << 16), One)                         // arbiter ACC_ENABLE
+        SPWR (Arg0, 0x15, Arg1)                                       // EN_SET
+    }
+
+    // Read and clear the pending interrupts of a channel.
+    Method (IRQA, 1, Serialized)
+    {
+        If (Arg0 == Ones)
+        {
+            Return (Zero)
+        }
+        Local0 = 0x0C600000 + (Arg0 << 16)
+        Local1 = RD32 (Local0 + 0x0104) & 0xFF                        // arbiter IRQ_STATUS
+        If (Local1)
+        {
+            WR32 (Local0 + 0x0108, Local1)                            // arbiter IRQ_CLEAR
+            SPWR (Arg0, 0x14, Local1)                                 // LATCHED_CLR
+        }
+        Return (Local1)
     }
 
     Method (_INI, 0, Serialized)
@@ -88,7 +144,7 @@ Device (GED0)
             Return
         }
 
-        // Find our channel.  Also silence every other channel we own: they share this interrupt
+        // Find our channels.  Also silence every other channel we own: they share this interrupt
         // line, and nothing in Windows would ever clear them.  Channels owned by other
         // processors are left alone.
         Local0 = RD32 (0x0C440004) & 0x07FF
@@ -110,49 +166,55 @@ Device (GED0)
                         WR32 (Local3, Zero)
                     }
                     // Bits 8-19: slave and peripheral.  Bit 24: this channel gets the interrupts.
-                    If ((Local2 & 0x010FFF00) == 0x01000800)
-                    {
-                        PAPD = Local1
-                    }
+                    Local4 = Local2 & 0x010FFF00
+                    If (Local4 == 0x01000800)     { PAPD = Local1 }
+                    ElseIf (Local4 == 0x01021000) { CAPD = Local1 }
+                    ElseIf (Local4 == 0x01021300) { UAPD = Local1 }
                 }
             }
             Local1++
         }
-        If (PAPD == Ones)
+
+        // Power key: press only.  USB input: cable in and out.  Charger: any change of its state.
+        If (PAPD != Ones)
         {
-            Return
+            If (IRQP (PAPD, 0x01, Zero) == Zero) { PAPD = Ones }
+        }
+        If (UAPD != Ones)
+        {
+            If (IRQP (UAPD, 0x10, One) == Zero)  { UAPD = Ones }
+        }
+        If (CAPD != Ones)
+        {
+            If (IRQP (CAPD, 0x02, Zero) == Zero) { CAPD = Ones }
         }
 
-        // Mask the whole block, then make the key interrupt fire on press only.
-        If (SPWR (0x16, 0xFF) == Zero)     { Return }  // EN_CLR
-        If (SPB0 (0x11, One) == Zero)      { Return }  // SET_TYPE: edge
-        If (SPB0 (0x12, One) == Zero)      { Return }  // POLARITY_HIGH: press
-        If (SPB0 (0x13, Zero) == Zero)     { Return }  // POLARITY_LOW: not release
-
-        // Drop anything left from the boot menu, then open the path from the PMIC outwards.
-        SPWR (0x14, 0xFF)                              // LATCHED_CLR
-        Local4 = 0x0C600000 + (PAPD << 16)
-        WR32 (Local4 + 0x0108, 0xFF)                   // arbiter IRQ_CLEAR
+        // Open the path from the PMIC outwards.
         WR32 (0x0B220114, 0x04)                        // PDC pin 1: level, active high
         WR32 (0x0B220010, RD32 (0x0B220010) | 0x02)    // PDC pin 1: enable
-        WR32 (Local4 + 0x0100, One)                    // arbiter ACC_ENABLE
-        SPWR (0x15, One)                               // EN_SET: power key
+        If (PAPD != Ones) { IRQE (PAPD, 0x01) }
+        If (UAPD != Ones) { IRQE (UAPD, 0x10) }
+        If (CAPD != Ones) { IRQE (CAPD, 0x02) }
     }
 
     Method (_EVT, 1, Serialized)
     {
-        If ((Arg0 != 0x0201) || (PAPD == Ones))
+        If (Arg0 != 0x0201)
         {
             Return
         }
 
-        Local0 = 0x0C600000 + (PAPD << 16)
-        Local1 = RD32 (Local0 + 0x0104) & 0xFF         // arbiter IRQ_STATUS
-        WR32 (Local0 + 0x0108, Local1)                 // arbiter IRQ_CLEAR
-        SPWR (0x14, Local1)                            // LATCHED_CLR
-        If (Local1 & One)
+        If (IRQA (PAPD) & One)
         {
             Notify (\_SB.PWRB, 0x80)
+        }
+
+        Local0 = IRQA (UAPD)
+        Local1 = IRQA (CAPD)
+        If (Local0 | Local1)
+        {
+            Notify (\_SB.ADP1, 0x80)
+            Notify (\_SB.BAT0, 0x80)
         }
     }
 }

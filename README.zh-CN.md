@@ -48,10 +48,25 @@
 
 本仓库不包含该驱动。请从 [WOA-Project/Qualcomm-Reference-Drivers](https://github.com/WOA-Project/Qualcomm-Reference-Drivers) 的 `8180_CLS/200.0.70.0` 目录下载 `qcwlan6800sc8180.cab`（版本 **1.0.1700**），解压到空文件夹（`expand qcwlan6800sc8180.cab -F:* C:\wlan`），然后在管理员命令提示符中运行 `pnputil /add-driver C:\wlan\qcwlan6800sc8180.inf /install`。请使用这个版本：在内存问题修复之前，1.0.2000 / 1.0.2140 / 1.0.2160 会导致 Windows 蓝屏，之后还没有重新测试。
 
+**可选：使用手机自己的 MAC 地址。** 默认情况下，驱动会生成一个通用地址，而且每次启动都会变化，只允许已登记设备的网络可能会拒绝连接。
+
+1. 在已 root 的 Android 中运行 `su -c 'xxd -p /data/vendor/mac_addr/wlan.mac'`，得到手机地址的 12 位十六进制数字。
+2. 在 Windows 的设备管理器中打开高通 Wi-Fi 网卡 > 详细信息 > **驱动程序密钥**，其末尾是类似 `\0001` 的编号。
+3. 在 `regedit` 中打开 `HKLM\SYSTEM\CurrentControlSet\Control\Class` 下对应的项，新建名为 `MacAddress` 的字符串值，内容写成 `xx:xx:xx:xx:xx:xx`，然后重启 Windows。删除该值即可恢复。
+
+驱动的“Network Address”设置（`NetworkAddress`）不适用：它只接受本地管理地址，会直接忽略真实地址，且没有任何提示。
+
+**可选：使用手机自己的射频参数。** 默认使用通用参数。驱动会优先查找名为 `bdwlan.eff` 的文件，因此无需改动已签名的驱动包。
+
+1. 在已 root 的 Android 中复制 `/vendor/firmware_mnt/image/qca6390/bd_l11r.elf`。这是测试手机上 Android 加载的文件，其他版本的手机可能不同。
+2. 在 Windows 中将其保存为 `C:\Windows\System32\drivers\bdwlan.eff`，然后重启。删除该文件即可恢复。
+
+驱动日志确认已加载该文件。一次测试中连接速率没有变化，信号覆盖范围尚未比较。
+
+请不要公开这两样东西：地址可以识别你的手机，射频文件属于高通/小米。本仓库不包含它们。
+
 已知不足：
 
-* 驱动使用通用射频参数，信号和速度可能不如 Android。
-* MAC 地址由驱动生成，不是手机自己的地址，而且每次启动都会变化。只允许已登记设备的网络可能会拒绝连接，或每次都把它当作新设备。
 * SMMU 没有限制 Wi-Fi 芯片，**它可以访问手机的全部内存**。
 
 详细过程见 [docs/pcie-wifi-experiment.md](docs/pcie-wifi-experiment.md)（英文）。

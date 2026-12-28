@@ -390,8 +390,9 @@ only functional change since the failing version, so the cause is very likely bu
 
 Still open:
 
-* The driver uses its generic board file (`bdwlan.elf`, board ID 0xFF) and the generic MAC address in it. Android loads
-  `qca6390/bd_l11r.elf` on this phone.
+* By default the driver uses its generic board file (`bdwlan.elf`, board ID 0xFF) and a generic MAC address. Android loads
+  `qca6390/bd_l11r.elf` on this phone. Saved as `System32\drivers\bdwlan.eff`, the driver loads that file instead (seen
+  in its trace), and the registry value `MacAddress` sets the phone's own address. The README has the steps.
 * The bank has no translation, so the chip can reach all of the phone's memory. Fine for testing; revisit for a release.
 * Not tested: throughput, long use, sleep, Wi-Fi together with Bluetooth.
 

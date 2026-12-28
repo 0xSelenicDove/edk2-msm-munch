@@ -186,9 +186,19 @@ There is no working PEP on this platform, so Qualcomm's SPI/GPIO drivers cannot 
 * **Firmware (`MunchPcieDxe`)** runs before Windows starts: it powers the chip through RPMh, brings up PCIe root complex 0 and gives the chip access to memory. The hypervisor refuses a plain SMMU bypass, so the chip's streams go through a context bank without translation. That bank must accept 64-bit addresses, because most of the phone's RAM is above 4 GB: with a 32-bit bank the Windows driver stopped with code 10. The log is written to `\munch-pcie.log` on the ESP.
 * **ACPI** (`pcie.asl`, `Mcfg.dsl`) describes the root complex to Windows, which then finds the chip as `PCI\VEN_17CB&DEV_1101`.
 * **Installing the driver:** this repository does not contain it. Get `qcwlan6800sc8180.cab` (version **1.0.1700**) from `8180_CLS/200.0.70.0` in [WOA-Project/Qualcomm-Reference-Drivers](https://github.com/WOA-Project/Qualcomm-Reference-Drivers), unpack it into an empty folder (`expand qcwlan6800sc8180.cab -F:* C:\wlan`), then run `pnputil /add-driver C:\wlan\qcwlan6800sc8180.inf /install` from an elevated prompt. Use this version: 1.0.2000, 1.0.2140 and 1.0.2160 crashed Windows here. That was before the memory fix, and they have not been tried again.
-* Known gaps:
-  * The driver uses its generic radio settings instead of the phone's own, so range and speed may be lower than in Android.
-  * The MAC address is a generic one made up by that driver, not the phone's own, and it changes at every start. Networks that only admit known devices may refuse it or see a new device each time.
+* **Optional: the phone's own MAC address.** By default the driver makes up a generic address that changes at every start, so networks that only admit known devices may refuse it.
+  1. In Android with root, read the phone's address: `su -c 'xxd -p /data/vendor/mac_addr/wlan.mac'` prints its 12 hex digits.
+  2. In Windows, open Device Manager > the Qualcomm Wi-Fi adapter > Details > **Driver key**. It ends in a number such as `\0001`.
+  3. In `regedit`, open that key under `HKLM\SYSTEM\CurrentControlSet\Control\Class`, add a string value named `MacAddress` with the address written as `xx:xx:xx:xx:xx:xx`, then restart Windows. To undo it, delete the value.
+
+  The driver's "Network Address" setting (`NetworkAddress`) does not work for this: it only takes locally administered addresses and ignores a real one without a message.
+* **Optional: the phone's own radio settings.** By default the driver uses generic ones. It looks for a file named `bdwlan.eff` first, so the signed driver package stays as it is.
+  1. In Android with root, copy `/vendor/firmware_mnt/image/qca6390/bd_l11r.elf`. This is the file Android loads on the test phone; other variants may use another one.
+  2. In Windows, save it as `C:\Windows\System32\drivers\bdwlan.eff` and restart. To undo it, delete that file.
+
+  The driver's log confirms that it loads this file. The link speed stayed the same in one test; range has not been compared.
+* Keep both to yourself: the address identifies your phone, and the file belongs to Qualcomm/Xiaomi. Neither is in this repository.
+* Known gap:
   * **The Wi-Fi chip can access all of the phone's memory**, because the SMMU does not restrict it. A PC without an IOMMU behaves the same way, but Android on this phone is stricter.
 
 See [docs/pcie-wifi-experiment.md](docs/pcie-wifi-experiment.md) for the full investigation.
@@ -204,7 +214,7 @@ See [docs/touch-usb-investigation.md](docs/touch-usb-investigation.md) for the i
 This port is a one-person effort on one phone, and every piece so far (USB host, touch, clock, Wi-Fi) came from reading the Linux device tree and writing a small firmware driver plus a Windows driver. If you have a POCO F4 / Redmi K40S, you can help even without coding:
 
 * **Try it and report back.** Open a [device test report](https://github.com/0xSelenicDove/edk2-msm-munch/issues/new?template=device-test-report.yml): which phone variant, which build, what worked and what did not.
-* **Pick an open piece:** the battery gauge driver, Bluetooth in Windows, the phone's own Wi-Fi radio settings and MAC address, touch edge calibration and sleep/resume, the shutdown `INTERNAL_POWER_ERROR`, audio. Issues labelled `help wanted` say where to start.
+* **Pick an open piece:** the battery gauge driver, Bluetooth in Windows, touch edge calibration and sleep/resume, the shutdown `INTERNAL_POWER_ERROR`, audio. Issues labelled `help wanted` say where to start.
 * See [CONTRIBUTING.md](CONTRIBUTING.md) for how builds, device testing and the A/B slot flow work. CI builds the firmware, so you do not need a local EDK2 toolchain.
 * Related project: [woa-installer](https://github.com/0xSelenicDove/woa-installer), the one-click dual-boot installer.
 

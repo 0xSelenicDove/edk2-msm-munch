@@ -255,3 +255,15 @@ first, and does not start the download if one of them is gone (that could freeze
 
 * The second download fails with `EF110000`: something the firmware switches off at the handover is the cause.
 * Both work: the cause is something Windows does later (PCIe settings, power management, memory access).
+
+**Result of the fifth version (48e62ed):** the download also works at the end of `ExitBootServices` (loaded after
+339 ms and started, no SMMU or AER errors). What our firmware switches off at the handover is not the cause. Windows
+reports the same link settings as the firmware test: Gen2 x1, 128-byte payload, 512-byte read requests, ASPM off.
+
+**Deep idle is not the cause either.** With Windows limited to the lightest CPU sleep state (C3 time 55 % -> 0 %) the
+driver fails in the same way. It also busy-waits during the download, so the platform could not sleep then anyway.
+
+**Next: measure inside Windows (`windows/munchpeek`).** A read-only kernel driver, started by hand just before the
+Wi-Fi device is restarted. It logs every change in the root port's configuration space, the PARF, the PCIe power and
+clocks, the SMMU entry and its fault registers, compares RAM at 0xFFE34000 with the firmware file, and takes snapshots
+of the chip's configuration space between the driver's attempts. It writes `C:\munch-peek\munch-peek.log`.

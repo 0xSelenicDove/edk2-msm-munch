@@ -333,3 +333,12 @@ same on both sides. This is a snapshot from before the downloads: a short dip du
   configuration space differs from what Windows had left there. If that download works, it writes the settings of
   Windows back and tries once more.
 * Loads after the switching: the chip was left in a bad state. Still fails: the cause is on the phone's side.
+
+**Result (a7f67ce): D3 is not the cause, the switching did not work.** The firmware loads after a second in D3. Switching
+the chip off and on failed in the firmware and in Windows with the same trace: the root port went on reporting an active
+link (`B0110008`) while the chip was off, and the chip never answered again. The three normal downloads in Windows failed
+as before.
+
+**Second version of the switching.** It also pulses the resets of the PCIe controller and its PHY, as the bring-up does,
+and writes the controller's settings back afterwards. munchload does it only if the self-test's fifth download loaded in
+the same boot: the script looks for `self-test 5: LOADED` in `munch-pcie.log`. The meaning of the results is unchanged.

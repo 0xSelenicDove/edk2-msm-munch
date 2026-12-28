@@ -8,7 +8,8 @@
  * It logs the supplies, clocks and pins as the firmware self-test does.  If a supply of the chip is lower than the
  * firmware asked for, it asks for the same again and repeats the download once.
  *
- * If the downloads fail it switches the chip off and on and tries again: first with the chip's configuration space as
+ * If the downloads fail, and the firmware has shown in this boot that it works, it switches the chip off and on and
+ * tries again: first with the chip's configuration space as
  * the chip starts with it, then with what Windows had set there.
  *
  * The register sequence is the one that loads in the firmware self-test (MunchPcieSelfTest.c, test 1).
@@ -638,6 +639,11 @@ static void RunCycledTests(void)
     U32               Offset;
     int               Loaded;
 
+    if (!LoadCycleAllowed()) {
+        LoadLog("result: switching the chip off and on was skipped, test 5 of the firmware did not load\n");
+        LoadFlush();
+        return;
+    }
     LoadLog("switching the chip off and on\n");
     LoadFlush();
     (void)ChipReset();

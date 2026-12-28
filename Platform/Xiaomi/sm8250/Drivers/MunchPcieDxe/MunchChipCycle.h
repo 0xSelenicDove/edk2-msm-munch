@@ -1,6 +1,6 @@
 /** @file
-  Switch the Wi-Fi chip off and on again while the PCIe controller stays up.  Shared by the firmware self-test and
-  windows/munchload, so that the firmware tries exactly what the Windows driver does.
+  Switch the Wi-Fi chip off and on again.  Shared by the firmware self-test and windows/munchload, so that the
+  firmware tries exactly what the Windows driver does.
 
   Uses the platform functions declared in MunchPowerDump.h.
 **/
@@ -14,7 +14,10 @@ typedef enum {
   ChipCycleDone                                  // the chip answers, with its configuration space at the defaults
 } CHIP_CYCLE_RESULT;
 
-/** The caller must have taken memory access and bus mastering away from the chip. **/
+/**
+  Also resets the PCIe controller and gives it its present settings back.  The caller must have taken memory access and
+  bus mastering away from the chip, and nobody else may use the controller meanwhile.
+**/
 CHIP_CYCLE_RESULT
 ChipPowerCycle (
   void

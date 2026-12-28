@@ -21,7 +21,7 @@ static U64  mNow, mDoorbell, mLoseLinkAt;
 static int  mFailed, mMapped, mFilled[BufferCount], mOutcome, mDownloads, mRunning, mMapFails, mFillFails, mBarStuck;
 static int  mStalled, mChipOnce, mCleared74, mPulses, mSessions[8], mUsed[8], mBusyWait[8];
 static unsigned int mLowRails, mRestorable;            // supplies that are low, and how many of them can be restored
-static int  mBadBhi, mCycles, mCycleResult, mCycleFixes, mWindowsBreaks;
+static int  mForbidden, mBadBhi, mCycles, mCycleResult, mCycleFixes, mWindowsBreaks;
 static int  mDumps, mRestores, mFixes;
 static char mLog[200000];
 static size_t mLength, mFlushed;
@@ -40,8 +40,10 @@ unsigned int PowerRestoreLowRails(void)
 }
 
 static int LinkUp(void);
+int LoadCycleAllowed(void) { return !mForbidden; }
 CHIP_CYCLE_RESULT ChipPowerCycle(void)
 {
+    CHECK(!mForbidden);
     CHECK((mChip[1] & 6) == 0 && !mRunning && mDoorbell == 0 && LinkUp() && mFlushed == mLength);
     mCycles++;
     if (mCycleResult == ChipCycleRefused) { return ChipCycleRefused; }
@@ -216,7 +218,7 @@ static void Reset(void)
     mNow = 5000000; mDoorbell = mLoseLinkAt = 0; mLength = mFlushed = 0; mLog[0] = 0;
     mMapped = mDownloads = mRunning = mMapFails = mFillFails = mBarStuck = mStalled = mChipOnce = mCleared74 = mPulses = 0;
     mOutcome = Loads; mLowRails = mRestorable = 0; mDumps = mRestores = mFixes = 0;
-    mBadBhi = mCycles = mCycleFixes = mWindowsBreaks = 0; mCycleResult = ChipCycleDone;
+    mForbidden = mBadBhi = mCycles = mCycleFixes = mWindowsBreaks = 0; mCycleResult = ChipCycleDone;
     mGcc[0x6B004 / 4] = 0xF8282000U; mGcc[0x6B014 / 4] = mGcc[0x6B01C / 4] = 0x220;
     mPort[0] = 0x010B17CBU; mPort[1] = 0x00100407U; mPort[6] = 0x00010100U; mPort[8] = 0x63F06030U;
     mPort[0x44 / 4] = 8; mPort[0x80 / 4] = 0xB0120008U; mPort[0x100 / 4] = 0x14820001U;
@@ -278,6 +280,13 @@ static void TestChipStaysAway(void)
     mOutcome = LikeWindows; mCycleResult = ChipCycleLost;
     CHECK(LoadRun() == 0);
     CHECK(mDownloads == 3 && mCycles == 1 && (mChip[1] & 6) == 0 && Has("nothing restored"));
+}
+static void TestFirmwareTestFailed(void)
+{
+    mOutcome = LikeWindows; mForbidden = 1;
+    CHECK(LoadRun() == 1);
+    CHECK(mDownloads == 3 && mCycles == 0 && Has("result: switching the chip off and on was skipped"));
+    CheckRestored(0x400, 0x63F00004U, 8, 8);
 }
 static void TestCycleRefused(void)
 {
@@ -358,7 +367,7 @@ static void TestBadBhi(void)
 int main(void)
 {
     static void (*const Tests[])(void) = {
-        TestLoads, TestLikeWindows, TestCycleHelps, TestWindowsSettingsBreakIt, TestChipStaysAway, TestCycleRefused, TestLowSupply, TestSupplyStaysLow, TestNoAnswer, TestNoPower, TestClockOff, TestNoLink, TestOtherWindow, TestOtherBuses,
+        TestLoads, TestLikeWindows, TestCycleHelps, TestWindowsSettingsBreakIt, TestChipStaysAway, TestFirmwareTestFailed, TestCycleRefused, TestLowSupply, TestSupplyStaysLow, TestNoAnswer, TestNoPower, TestClockOff, TestNoLink, TestOtherWindow, TestOtherBuses,
         TestNoEntry, TestBlockedEntry, TestTranslation, TestInUse, TestNoChip, TestMapFails, TestBarStuck,
         TestSleepingDevices, TestNoBuffer, TestLinkLostWhileLoading, TestLinkLostInReset, TestBadBhi
     };

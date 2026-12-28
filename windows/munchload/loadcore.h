@@ -15,7 +15,7 @@ typedef unsigned __int64 U64;
 #endif
 
 typedef enum {
-    RegionGcc,        // global clock controller: always powered, read only
+    RegionGcc,        // global clock controller: always powered, only the PCIe resets are written
     RegionRootPort,   // configuration space of the PCIe port
     RegionChip,       // configuration space of the Wi-Fi chip
     RegionSmmu,       // apps SMMU, read only
@@ -23,7 +23,7 @@ typedef enum {
     RegionRsc,        // mailboxes of the power controller
     RegionArbiter,    // PMIC arbiter: which channel belongs to what, read only
     RegionObserver,   // PMIC arbiter: channels for reading
-    RegionParf,       // wrapper of the PCIe controller, for switching the chip off and on
+    RegionParf,       // wrapper and PHY of the PCIe controller, for switching the chip off and on
     RegionBar,        // registers of the Wi-Fi chip, after LoadMapBar
     RegionCount
 } LOAD_REGION;
@@ -46,6 +46,7 @@ void LoadSleepMs(U32 Ms);                         // at least that long, lets ot
 void LoadStallUs(U32 Us);                         // busy wait
 U64  LoadNowUs(void);
 void LoadLog(const char *Format, ...);
+int  LoadCycleAllowed(void);                      // 1: switching the chip off and on works on this phone
 void LoadFlush(void);                             // make the log so far survive a freeze
 
 // ---- the core

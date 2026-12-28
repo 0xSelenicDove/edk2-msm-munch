@@ -15,6 +15,7 @@
   MunchPciePower.c
   MunchChipCycle.c
   MunchChipCycle.h
+  MunchPciePhySeq.h
   MunchPowerDump.c
   MunchPowerDump.h
 

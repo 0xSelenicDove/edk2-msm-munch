@@ -15,6 +15,8 @@
 #define LINE_CAPACITY   256
 #define HIGHEST_ADDRESS 0xFFFFFFFFULL             // the port passes on 32-bit addresses in every working test
 #define TICK_100NS      10000                     // 1 ms
+#define PCIE0_RESET     0x6B000                   // the only clock controller registers this driver may write
+#define PCIE0_PHY_RESET 0x6C01C
 #define STALL_STEP_US   25                        // the documented limit for one call is 50
 
 DRIVER_INITIALIZE DriverEntry;
@@ -28,7 +30,7 @@ typedef struct {
 } WINDOW;
 
 static const WINDOW mWindows[RegionCount] = {
-    { 0x00100000, 0x91000, PAGE_READONLY | PAGE_NOCACHE },     // RegionGcc
+    { 0x00100000, 0x91000, PAGE_READWRITE | PAGE_NOCACHE },     // RegionGcc
     { 0x60000000, 0x2000, PAGE_READWRITE | PAGE_NOCACHE },     // RegionRootPort, and the iATU behind it
     { 0x60100000, 0x1000, PAGE_READWRITE | PAGE_NOCACHE },     // RegionChip
     { 0x15000000, 0x100000, PAGE_READONLY | PAGE_NOCACHE },    // RegionSmmu
@@ -36,7 +38,7 @@ static const WINDOW mWindows[RegionCount] = {
     { 0x18220000, 0x3000, PAGE_READWRITE | PAGE_NOCACHE },     // RegionRsc
     { 0x0C440000, 0x2000, PAGE_READONLY | PAGE_NOCACHE },      // RegionArbiter
     { 0x0E600000, 0x10000, PAGE_READWRITE | PAGE_NOCACHE },    // RegionObserver
-    { 0x01C00000, 0x1000, PAGE_READWRITE | PAGE_NOCACHE },     // RegionParf
+    { 0x01C00000, 0x7000, PAGE_READWRITE | PAGE_NOCACHE },     // RegionParf, and the PHY behind it
     { 0, 0x100000, PAGE_READWRITE | PAGE_NOCACHE },            // RegionBar: address from LoadMapBar
 };
 
@@ -65,6 +67,9 @@ U32 LoadRead(LOAD_REGION Region, U32 Offset)
 
 void LoadWrite(LOAD_REGION Region, U32 Offset, U32 Value)
 {
+    if (Region == RegionGcc && Offset != PCIE0_RESET && Offset != PCIE0_PHY_RESET) {
+        return;
+    }
     if (ValidOffset(Region, Offset) && (mWindows[Region].Protection & PAGE_READWRITE) != 0) {
         WRITE_REGISTER_ULONG((PULONG)(mMapped[Region] + Offset), Value);
     }
@@ -99,7 +104,7 @@ void PowerWrite(unsigned int Address, unsigned int Value)
     LOAD_REGION Region = FindRegion(Address);
 
     if (Region == RegionRsc || Region == RegionObserver || Region == RegionPins || Region == RegionParf ||
-        Region == RegionRootPort) {
+        Region == RegionRootPort || Region == RegionGcc) {
         LoadWrite(Region, Address - (U32)mWindows[Region].Address, Value);
     }
 }
@@ -226,6 +231,18 @@ static NTSTATUS OpenFile(PCWSTR Path, ACCESS_MASK Access, ULONG Disposition, ULO
     InitializeObjectAttributes(&Attributes, &Name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
     return ZwCreateFile(Handle, Access | SYNCHRONIZE, &Attributes, &Io, NULL, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ,
                         Disposition, Options | FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE, NULL, 0);
+}
+
+// The script creates this file if the firmware's own test of the switching has worked in this boot.
+int LoadCycleAllowed(void)
+{
+    HANDLE Handle;
+
+    if (!NT_SUCCESS(OpenFile(L"\\??\\C:\\munch-load\\cycle.ok", GENERIC_READ, FILE_OPEN, 0, &Handle))) {
+        return 0;
+    }
+    ZwClose(Handle);
+    return 1;
 }
 
 static NTSTATUS ReadFirmwareFile(void)

@@ -342,3 +342,9 @@ as before.
 **Second version of the switching.** It also pulses the resets of the PCIe controller and its PHY, as the bring-up does,
 and writes the controller's settings back afterwards. munchload does it only if the self-test's fifth download loaded in
 the same boot: the script looks for `self-test 5: LOADED` in `munch-pcie.log`. The meaning of the results is unchanged.
+
+**Result (ddd1db6): the switching works, the download after it does not.** The link is back after 1 ms and the chip
+answers, but test 5 is refused after 517 ms with a completion timeout in the chip (AER uncorrectable `00004000`): its
+memory reads get no answer. munchload therefore skipped the switching in Windows; its three normal downloads failed as
+before. Of everything the bring-up writes, the switching did not restore one thing on that path: the table from bus
+address to stream ID (PARF + 0x2000). It is now saved, written back and checked, and the log says if it was lost.

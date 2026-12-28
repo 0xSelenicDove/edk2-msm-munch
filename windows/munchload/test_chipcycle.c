@@ -21,8 +21,9 @@
 
 static unsigned int mPort[0x1000 / 4], mAtu[0x400 / 4], mParf[0x1004 / 4], mPhy[0x1000 / 4], mPhyBefore[0x1000 / 4];
 static unsigned int mPortBefore[0x1000 / 4], mAtuBefore[0x400 / 4], mParfBefore[0x1004 / 4], mBarMask, mPins[4];
+static unsigned int mSid[0xC04 / 4], mSidBefore[0xC04 / 4];
 static unsigned int mNow, mOffAt, mOnAt, mReleasedAt, mResetAt, mReadyAt, mLinkAt, mUpAt, mWrites, mCycles, mResets, mInReset;
-static int          mFailed, mNoLink, mNoChip, mSlowId, mDeadPhy, mLocked, mForgetful, mWasReset, mLinkIsNew;
+static int          mFailed, mNoLink, mNoChip, mSlowId, mDeadPhy, mDeadTable, mLocked, mForgetful, mWasReset, mLinkIsNew;
 static char         mLog[20000];
 
 static int PhyReady(void) { return !mDeadPhy && memcmp(mPhy, mPhyBefore, sizeof(mPhy)) == 0; }
@@ -43,6 +44,7 @@ static void ControllerDefaults(void)
     memset(mPort, 0, sizeof(mPort)); memset(mAtu, 0, sizeof(mAtu)); memset(mParf, 0, sizeof(mParf));
     PORT(0) = 0x010B17CBU; PORT(4) = 0x00100000U; PORT(8) = 0xFF000000U; PORT(0xC) = 0x00010000U; PORT(0x44) = 8;
     PORT(0x78) = 0x00102810U; PORT(0x80) = 0x10010008U; PORT(0x710) = 0x00070120U; PORT(0x80C) = 0x00000200U;
+    memset(mSid, 0, sizeof(mSid)); mSid[3] = 0x77;    // the reset loses the table; a leftover must go away too
     mBarMask = 0xFFFFF000U; PARF(0) = 0x2000361CU; PARF(0x1B0) = 0x11; mWasReset = 1;
 }
 
@@ -54,6 +56,7 @@ unsigned int PowerRead(unsigned int Address)
     if (Address == 0x0016C01CU) { return mInReset & RESET_PHY ? 1 : 0; }
     CHECK(mInReset == 0 && (mResetAt == 0 || mNow - mResetAt >= 2500));   // would hang the bus
     if (Address >= 0x01C00000U && Address <= 0x01C01000U) { return mParf[(Address & 0x1FFF) / 4]; }
+    if (Address >= 0x01C02000U && Address <= 0x01C02C00U) { return mSid[(Address & 0xFFF) / 4]; }
     if (Address >= 0x01C06000U && Address < 0x01C07000U) {
         return Address == 0x01C06814U ? (PhyReady() ? 0xA6 : 0xE6) : mPhy[(Address & 0xFFF) / 4];
     }
@@ -99,6 +102,7 @@ static void ParfWrite(unsigned int Offset, unsigned int Value)
 {
     if (Offset == 0x1B0 && (Value & 0x100) != 0) {
         CHECK(mPins[3] == 2 && mNow - mReleasedAt >= 100000 && PhyReady() && Value == 0x111);
+        CHECK(memcmp(mSid, mSidBefore, sizeof(mSid)) == 0);
         CHECK(PORT(8) == 0x06040000U && (PORT(4) & 6) == 6 && PORT(0x18) == mPortBefore[6]);
         mLinkAt = mNow + 2000;
     }
@@ -135,6 +139,11 @@ void PowerWrite(unsigned int Address, unsigned int Value)
     if (Address >= 0x01C00000U && Address <= 0x01C01000U) {
         if (Address == 0x01C00000U && !mWasReset) { mWrites--; }                // opens and closes the windows
         ParfWrite(Address & 0x1FFF, Value);
+        return;
+    }
+    if (Address >= 0x01C02000U && Address <= 0x01C02C00U) {
+        CHECK(mWasReset && (Address < 0x01C02400U || Address == 0x01C02C00U));
+        mSid[(Address & 0xFFF) / 4] = mDeadTable ? 0 : Value;
         return;
     }
     if (Address >= 0x01C06000U && Address < 0x01C07000U) { CHECK(mWasReset); mPhy[(Address & 0xFFF) / 4] = Value; return; }
@@ -183,15 +192,17 @@ static void Reset(void)
     PARF(0) = 0x4400365EU; PARF(0x1B0) = 0x111; PARF(0x1000) = 4; PARF(0x40) = 0x900; PARF(0x174) = 0x13;
     PARF(0x1A8) = 0x80000014U; PARF(0x16C) = PARF(0x358) = 0x04000000U;
     for (I = 0; I < COUNT(Blockers); I++) { PARF(Blockers[I]) = 0x60001000U + (unsigned int)I; }
+    memset(mSid, 0, sizeof(mSid)); mSid[0x15] = 0x01000100U; mSid[0xC00 / 4] = 0x10; memcpy(mSidBefore, mSid, sizeof(mSid));
     memcpy(mPortBefore, mPort, sizeof(mPort)); memcpy(mAtuBefore, mAtu, sizeof(mAtu)); memcpy(mParfBefore, mParf, sizeof(mParf));
     mPins[0] = 0x3C1; mPins[2] = 0x201; mPins[1] = mPins[3] = 3; mNow = 1000;
     mOffAt = mOnAt = mReleasedAt = mResetAt = mReadyAt = mLinkAt = mUpAt = mWrites = mCycles = mResets = mInReset = 0;
-    mNoLink = mNoChip = mSlowId = mDeadPhy = mLocked = mForgetful = mWasReset = mLinkIsNew = 0; mLog[0] = 0;
+    mNoLink = mNoChip = mSlowId = mDeadPhy = mDeadTable = mLocked = mForgetful = mWasReset = mLinkIsNew = 0; mLog[0] = 0;
 }
 
 static int  Has(const char *Text) { return strstr(mLog, Text) != NULL; }
 static void Same(void)
 {
+    CHECK(memcmp(mSid, mSidBefore, sizeof(mSid)) == 0);
     CHECK(memcmp(mPort, mPortBefore, sizeof(mPort)) == 0 && memcmp(mAtu, mAtuBefore, sizeof(mAtu)) == 0);
     CHECK(memcmp(mParf, mParfBefore, sizeof(mParf)) == 0 && mBarMask == 0 && mPins[1] == 2 && mPins[3] == 2);
 }
@@ -207,6 +218,7 @@ static void TestMinorSettingLost(void) { mForgetful = 0x114; CHECK(ChipPowerCycl
 static void TestWindowLost(void) { mForgetful = 0x20; Lost("did not take 20"); CHECK((PARF(0x1B0) & 0x100) == 0); }
 static void TestLocked(void) { mLocked = 1; Lost("port is different 8"); CHECK((PARF(0x1B0) & 0x100) == 0); }
 static void TestDeadPhy(void) { mDeadPhy = 1; Lost("phy not ready"); CHECK(mPins[3] == 0); }
+static void TestDeadTable(void) { mDeadTable = 1; Lost("table did not take 15"); CHECK(mPins[3] == 0 && (PARF(0x1B0) & 0x100) == 0); }
 static void TestNoLink(void) { mNoLink = 1; Lost("link stays down"); }
 static void TestNoChip(void) { mNoChip = 1; Lost("no chip 0: ffffffff"); }
 static void TestLinkDownBefore(void) { PORT(0x80) &= ~UP; Refused(); }
@@ -219,7 +231,7 @@ static void TestNoWindow(void) { mAtu[0x81] = 0; Refused(); }
 int main(void)
 {
     static void (*const Tests[])(void) = {
-        TestWorks, TestSlowChip, TestMinorSettingLost, TestWindowLost, TestLocked, TestDeadPhy, TestNoLink, TestNoChip,
+        TestWorks, TestSlowChip, TestMinorSettingLost, TestWindowLost, TestLocked, TestDeadPhy, TestDeadTable, TestNoLink, TestNoChip,
         TestLinkDownBefore, TestPinNotOutput, TestPinOtherFunction, TestChipOffBefore, TestLinkControlOff, TestNoWindow
     };
     size_t I;

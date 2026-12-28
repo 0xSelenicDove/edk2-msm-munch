@@ -29,6 +29,9 @@
 #define PARF                  0x01C00000U
 #define PARF_SYS_CTRL         PARF
 #define BLOCK_CHIP_BUS        0x40000000U
+#define SID_TABLE             (PARF + 0x2000U)       // which device a memory access comes from, see MunchPcieSmmu.c
+#define SID_ENTRIES           256U
+#define SID_CONFIG            (PARF + 0x2C00U)
 #define BLOCK_ROOT_BUS        0x04000000U        // hides everything behind the port's 4 KB, also the iATU
 #define PARF_LTSSM            0x01C001B0U
 #define LTSSM_ENABLE          0x100U
@@ -100,6 +103,8 @@ static const unsigned int  mIatu[] = { 0x08, 0x0C, 0x10, 0x20, 0x14, 0x18, 0x00,
 
 static unsigned int  mSavedControl;              // PARF_SYS_CTRL
 static unsigned int  mSavedParf[COUNT (mParf)];
+static unsigned int  mSavedSid[SID_ENTRIES];
+static unsigned int  mSavedSidConfig;
 static unsigned int  mSavedFixed[COUNT (mFixed)];
 static unsigned int  mSavedWritable[COUNT (mWritable)];
 static unsigned int  mSavedIatu[IATU_REGIONS][COUNT (mIatu)];
@@ -160,6 +165,10 @@ SaveSettings (
   for (I = 0; I < COUNT (mParf); I++) {
     mSavedParf[I] = PowerRead (PARF + mParf[I]);
   }
+  for (I = 0; I < SID_ENTRIES; I++) {
+    mSavedSid[I] = PowerRead (SID_TABLE + I * 4);
+  }
+  mSavedSidConfig = PowerRead (SID_CONFIG);
   for (I = 0; I < COUNT (mFixed); I++) {
     mSavedFixed[I] = PowerRead (ROOT_PORT + mFixed[I].Offset);
   }
@@ -208,6 +217,33 @@ SetReset (
 {
   PowerWrite (Address, (PowerRead (Address) & ~RESET_ASSERTED) | Asserted);
   (void)PowerRead (Address);
+}
+
+/** Without this table the chip's memory accesses get no answer. **/
+static int
+RestoreSidTable (
+  void
+  )
+{
+  unsigned int  Now;
+  unsigned int  I;
+
+  PowerWrite (SID_CONFIG, mSavedSidConfig);
+  for (I = 0; I < SID_ENTRIES; I++) {
+    Now = PowerRead (SID_TABLE + I * 4);
+    if ((Now != mSavedSid[I]) && (mSavedSid[I] != 0)) {
+      LogChange ("table was lost", I, mSavedSid[I], Now);
+    }
+    PowerWrite (SID_TABLE + I * 4, mSavedSid[I]);
+  }
+  for (I = 0; I < SID_ENTRIES; I++) {
+    Now = PowerRead (SID_TABLE + I * 4);
+    if (Now != mSavedSid[I]) {
+      LogChange ("table did not take", I, mSavedSid[I], Now);
+      return 0;
+    }
+  }
+  return 1;
 }
 
 /** Nothing may read the controller while it is held in reset. **/
@@ -405,7 +441,7 @@ ChipPowerCycle (
   PowerWrite (PinValue (PIN_WLAN_EN), PIN_HIGH);
   ResetController ();
   RestoreParf ();
-  if (!StartPhy ()) {
+  if (!RestoreSidTable () || !StartPhy ()) {
     return ChipCycleLost;
   }
   PowerDelayUs (AFTER_PHY_US + POWER_TO_RESET_US);

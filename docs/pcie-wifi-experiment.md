@@ -370,3 +370,15 @@ its messages were not recorded, so the reason is not known.
 **Lasting fix:** `SCTLR` = 0x0A1F0100. HUPCF (bit 8) makes the SMMU serve the chip while an earlier fault is still
 recorded. Open: what causes the fault. It is a level 1 translation fault on a read, at another address in every boot,
 although translation is off in that context bank.
+
+**Result (c7edd85): not enough.** The SMMU accepts HUPCF (`SCTLR` reads 0A1F0100), but the Qualcomm driver still ends
+with code 10 and `EF110000`. That trace starts long after the first attempts, which happen while Windows starts.
+
+**Next suspect: addresses above 4 GB (not proven).** The phone has 12 GB of RAM, most of it above 4 GB. The chip's
+context bank is a 32-bit one (`CBA2R.VA64` = 0), and only the low half of the fault address was ever logged. All of our
+own downloads used buffers below 4 GB. The firmware now switches the bank to 64-bit addresses (`CBA2R` = 1, `TCR2` =
+0x38002) and has two more downloads from a buffer above 4 GB:
+
+* Test 6, 32-bit bank as before: refused with a fault (FSR 2) if the suspicion is right.
+* Test 7, after switching the chip off and on, 64-bit bank: should load.
+* Both load: addresses above 4 GB are not the problem. Both fail: the 64-bit setting is not enough.

@@ -172,9 +172,12 @@ STATIC CONST UINT16  mDriverClearsLast[] = { 0x360, 0x368, 0x394, 0x39C };
 
 #define RUN_AFTER_SLEEP         (StartUpResetAndLink + 1)
 #define RUN_AFTER_CYCLE         (StartUpResetAndLink + 2)
-#define HANDOVER_SESSION        6U
+#define RUN_HIGH_NARROW         (StartUpResetAndLink + 3)
+#define RUN_HIGH_WIDE           (StartUpResetAndLink + 4)
+#define HIGH_MEMORY_LAST        0x1FFFFFFFFULL    // of what the memory map gives to UEFI
+#define HANDOVER_SESSION        8U
 
-STATIC LOAD_RESULT  mResults[RUN_AFTER_CYCLE + 1];   // of the runs before the operating system starts
+STATIC LOAD_RESULT  mResults[RUN_HIGH_WIDE + 1];   // of the runs before the operating system starts
 STATIC UINT32       mTestBar;
 STATIC UINT32       mBar;
 STATIC UINT32       mPortBefore[ARRAY_SIZE (mWindowsPort)];
@@ -850,6 +853,37 @@ FreeImageAndBuffer (
   gBS->FreePages ((EFI_PHYSICAL_ADDRESS)(UINTN)Buffer, EFI_SIZE_TO_PAGES (LOAD_SIZE));
 }
 
+/** A buffer above 4 GB, with the SMMU as it was until now and set up for it.  FALSE if the chip is lost. **/
+STATIC
+BOOLEAN
+TestHighMemory (
+  IN CONST UINT8  *Image
+  )
+{
+  UINT8    *Buffer;
+  BOOLEAN  Here;
+
+  Buffer = GetBuffer (AllocateMaxAddress, HIGH_MEMORY_LAST);
+  if (Buffer == NULL) {
+    return TRUE;
+  }
+  Here = TRUE;
+  if ((UINT64)(UINTN)Buffer > MAX_UINT32) {
+    SmmuWideAddresses (FALSE);
+    mResults[RUN_HIGH_NARROW] = RunOnce (L"above 4 GB, 32-bit bank", 6, StartUpNone, Buffer, Image);
+    SmmuWideAddresses (TRUE);
+    Here = ChipOffAndOn ();                      // a refused download may spoil the next one
+    if (Here) {
+      mResults[RUN_HIGH_WIDE] = RunOnce (L"above 4 GB, 64-bit bank", 7, StartUpNone, Buffer, Image);
+      ChipReset ();                              // the buffer is given back
+    }
+  } else {
+    Log (L"  no free memory above 4 GB\r\n");
+  }
+  gBS->FreePages ((EFI_PHYSICAL_ADDRESS)(UINTN)Buffer, EFI_SIZE_TO_PAGES (LOAD_SIZE));
+  return Here;
+}
+
 VOID
 WifiLoadSelfTest (
   IN UINT32  RpCfg,
@@ -878,7 +912,9 @@ WifiLoadSelfTest (
     mResults[RUN_AFTER_SLEEP] = RunOnce (L"after sleeping in D3", 4, StartUpNone, Buffer, Image);
     if (ChipOffAndOn ()) {
       mResults[RUN_AFTER_CYCLE] = RunOnce (L"after switching the chip off and on", 5, StartUpNone, Buffer, Image);
-      ChipClose ();
+      if (TestHighMemory (Image)) {
+        ChipClose ();
+      }
     }                                            // else leave it alone: the caller resets the controller and the chip
   }
   FreeImageAndBuffer (Image, Buffer);

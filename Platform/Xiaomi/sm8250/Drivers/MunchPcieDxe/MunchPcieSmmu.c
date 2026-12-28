@@ -58,6 +58,11 @@
 #define S2CR_BYPASS             ((S2CR_TYPE_BYPASS << 16) | 0xFFU)
 #define CBAR_S1_TRANS_S2_BYPASS BIT16
 #define SCTLR_M                 BIT0
+#define CBA2R_BANK0             0x800U           // in the same page as CBAR
+#define CBA2R_VA64              BIT0             // the bank takes 64-bit addresses instead of 32-bit ones
+#define CB_TCR2                 0x010U
+#define TCR2_40_BIT             0x2U             // PASIZE
+#define TCR2_NO_SIGN_EXTENSION  0x00038000U      // SEP = 7; 0 would treat bit 31 as the sign of an address
 #define CB_FSR                  0x058U           // context bank: fault status, address, syndrome
 #define CB_FAR                  0x060U
 #define CB_FSYNR0               0x068U
@@ -78,6 +83,7 @@
 STATIC UINT32  mGroups;                          // number of stream matching groups
 STATIC UINT32  mBypassBank = NO_INDEX;           // context bank that emulates bypass, if needed
 STATIC UINT32  mBypassBankOffset;                // its register page
+STATIC UINT32  mBypassBankAttributes;            // its CBA2R
 
 STATIC
 VOID
@@ -139,6 +145,24 @@ DumpEntries (
   Log (L"  smmu entries in use: %u of %u\r\n", Used, mGroups);
 }
 
+/**
+  Most of the phone's memory is above 4 GB, and Windows may put the chip's buffers there.  A bank for 32-bit addresses
+  is suspected to refuse those.  Off is only for the self-test.
+**/
+VOID
+SmmuWideAddresses (
+  IN BOOLEAN  On
+  )
+{
+  if (mBypassBank == NO_INDEX) {
+    return;
+  }
+  SMMU_W (mBypassBankAttributes, On ? CBA2R_VA64 : 0);
+  SMMU_W (mBypassBankOffset + CB_TCR2, On ? (TCR2_40_BIT | TCR2_NO_SIGN_EXTENSION) : 0);
+  Log (L"    64-bit addresses %a: cba2r %08x tcr2 %08x\r\n", On ? "on" : "off", SMMU_R (mBypassBankAttributes),
+       SMMU_R (mBypassBankOffset + CB_TCR2));
+}
+
 /** Context bank with translation switched off (addresses pass through unchanged), for S2CR "bypass" emulation. **/
 STATIC
 BOOLEAN
@@ -180,8 +204,10 @@ BypassBankSetup (
   if ((SMMU_R (Sctlr) & SCTLR_M) != 0) {
     return FALSE;
   }
-  mBypassBank       = Bank;
-  mBypassBankOffset = Sctlr;
+  mBypassBank           = Bank;
+  mBypassBankOffset     = Sctlr;
+  mBypassBankAttributes = (1U << Shift) + CBA2R_BANK0 + Bank * 4;
+  SmmuWideAddresses (TRUE);
   return TRUE;
 }
 
@@ -301,8 +327,8 @@ SmmuFaultsLog (
   Log (L"    smmu gfsr %08x far %08x synr %08x %08x", SMMU_R (SMMU_GFSR), SMMU_R (SMMU_GFAR),
        SMMU_R (SMMU_GFSYNR0), SMMU_R (SMMU_GFSYNR1));
   if (mBypassBank != NO_INDEX) {
-    Log (L" bank fsr %08x far %08x synr %08x", SMMU_R (mBypassBankOffset + CB_FSR),
-         SMMU_R (mBypassBankOffset + CB_FAR), SMMU_R (mBypassBankOffset + CB_FSYNR0));
+    Log (L" bank fsr %08x far %08x%08x synr %08x", SMMU_R (mBypassBankOffset + CB_FSR),
+         SMMU_R (mBypassBankOffset + CB_FAR + 4), SMMU_R (mBypassBankOffset + CB_FAR), SMMU_R (mBypassBankOffset + CB_FSYNR0));
   }
   Log (L"\r\n");
 }

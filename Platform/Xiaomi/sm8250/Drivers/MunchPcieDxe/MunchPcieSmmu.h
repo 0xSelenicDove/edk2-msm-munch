@@ -42,6 +42,12 @@ SmmuWifiPasses (
   VOID
   );
 
+/** Let the chip use addresses above 4 GB.  SmmuAllowPcie0 switches this on; off is only for the self-test. **/
+VOID
+SmmuWideAddresses (
+  IN BOOLEAN  On
+  );
+
 /** Self-test: forget / log the SMMU faults recorded so far. **/
 VOID
 SmmuFaultsClear (

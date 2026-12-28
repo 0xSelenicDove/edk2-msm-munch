@@ -24,7 +24,14 @@ static ARM_MEMORY_REGION_DESCRIPTOR_EX gDeviceMemoryDescriptorEx[] = {
 	{"Log Buffer",       0x9FFF7000, 0x00008000, AddMem, SYS_MEM, SYS_MEM_CAP, Reserv, WRITE_BACK_XN},
 	{"Info Blk",         0x9FFFF000, 0x00001000, AddMem, SYS_MEM, SYS_MEM_CAP, Reserv, WRITE_BACK_XN},
 
-	{"RAM Partition",    0xA0000000, 0x10000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK_XN},
+	/*
+	 * The bootloader loads the Android kernel of the dual-boot image here. Its RTIC
+	 * table (0xA2200000 with the stock kernel) hangs any core that clears the page,
+	 * which Windows reports as CLOCK_WATCHDOG_TIMEOUT. The table moves with the
+	 * kernel build, so keep the whole kernel area away from the OS.
+	 */
+	{"Android Kernel",   0xA0000000, 0x04000000, AddMem, SYS_MEM, SYS_MEM_CAP, Reserv, WRITE_BACK_XN},
+	{"RAM Partition",    0xA4000000, 0x0C000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv,   WRITE_BACK_XN},
 
 	{"PSTORE",           0xB0000000, 0x00400000, AddMem, SYS_MEM, SYS_MEM_CAP, Reserv, WRITE_BACK_XN},
 	{"Display RDump",    0xB0400000, 0x01000000, AddMem, SYS_MEM, SYS_MEM_CAP, Reserv, WRITE_BACK_XN},

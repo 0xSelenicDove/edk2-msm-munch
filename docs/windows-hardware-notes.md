@@ -14,6 +14,12 @@ The DSDT exposes `USB0` as a standard ACPI xHCI controller (`PNP0D10`). Qualcomm
 
 The port still uses a placeholder PEP. The closed-source `PmicDxe` from another Qualcomm product hits an assertion and bootloops on munch. `MunchButtonsDxe` reads the buttons directly. See the [USB and touchscreen investigation](touch-usb-investigation.md).
 
+## USB-C power and charging
+
+`MunchOtgDxe` enables the PM8150B OTG boost. In Windows, `battery.asl` turns the boost on for a USB device and off for a charger or an empty port. A hub that gets power after it is connected to the phone will not charge it. Power the hub before connecting it, or reconnect it after powering it.
+
+Windows reads the I2C fuel gauge through standard ACPI battery and charger methods. The reading can be a few percentage points below Android’s smoothed value. Charger interrupts update the Windows charging icon. The 67 W fast-charge mode requires Xiaomi’s charge-pump software.
+
 ## Touchscreen (`munchfts`)
 
 Without a working PEP, Windows cannot use Qualcomm's SPI or GPIO drivers on this phone. `MunchTouchDxe` does the hardware setup before Windows starts. It turns on the QUP clocks and muxes GPIO 8–11 for SPI. The `s_ahb` branch can look off because the hardware gates that clock.

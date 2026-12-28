@@ -36,6 +36,12 @@ SmmuAllowPcie0 (
   VOID
   );
 
+/** TRUE if the chip's stream still has the pass-through entry made by SmmuAllowPcie0.  Logs what it finds. **/
+BOOLEAN
+SmmuWifiPasses (
+  VOID
+  );
+
 /** Self-test: forget / log the SMMU faults recorded so far. **/
 VOID
 SmmuFaultsClear (

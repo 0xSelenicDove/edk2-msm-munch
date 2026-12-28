@@ -31,6 +31,7 @@
 #include <Library/IoLib.h>
 #include <Library/MemoryAllocationLib.h>
 #include <Library/PrintLib.h>
+#include <Library/SerialPortLib.h>
 #include <Library/TimerLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiLib.h>
@@ -58,6 +59,7 @@
 STATIC CHAR8    *mLog;
 STATIC UINTN    mLogLen;
 STATIC BOOLEAN  mLogFileStarted;
+STATIC BOOLEAN  mLateLog;                        // boot services are going away: draw on the screen directly
 
 STATIC
 VOID
@@ -76,6 +78,32 @@ LogAppend (
   }
 }
 
+VOID
+LogSwitchToLate (
+  VOID
+  )
+{
+  SerialPortInitialize ();
+  mLateLog = TRUE;
+}
+
+/** The "serial port" of this platform draws text straight into the frame buffer. **/
+STATIC
+VOID
+LogLate (
+  IN CONST CHAR16  *Text
+  )
+{
+  UINT8  Char;
+
+  for ( ; *Text != 0; Text++) {
+    Char = (UINT8)*Text;
+    if (Char != '\r') {
+      SerialPortWrite (&Char, 1);
+    }
+  }
+}
+
 /** Log line: on screen and in the buffer. **/
 VOID
 Log (
@@ -89,6 +117,10 @@ Log (
   VA_START (Args, Format);
   UnicodeVSPrint (Buffer, sizeof (Buffer), Format, Args);
   VA_END (Args);
+  if (mLateLog) {
+    LogLate (Buffer);
+    return;
+  }
   gST->ConOut->OutputString (gST->ConOut, Buffer);
   LogAppend (Buffer);
 }
@@ -125,7 +157,7 @@ LogFlush (
   UINTN                            Size;
   BOOLEAN                          Done;
 
-  if ((mLog == NULL) || (mLogLen == 0)) {
+  if (mLateLog || (mLog == NULL) || (mLogLen == 0)) {
     return;
   }
   Handles = NULL;
@@ -1360,6 +1392,42 @@ BringUp (
   return Id == 0x110117CBU;
 }
 
+/** A clock with hardware gating may read as off while it is only idle. **/
+STATIC
+BOOLEAN
+ClockIsOff (
+  IN UINT32  Cbcr
+  )
+{
+  return (GCC_R (Cbcr) & (CBCR_OFF | CBCR_HWCG)) == CBCR_OFF;
+}
+
+BOOLEAN
+WifiLinkIsUp (
+  VOID
+  )
+{
+  UINT32   Gdsc;
+  UINT32   State;
+  BOOLEAN  Active;
+
+  Gdsc = GCC_R (GCC_PCIE0_GDSCR);
+  Log (L"  gdsc %08x vote %08x clkref %08x\r\n", Gdsc, GCC_R (GCC_APCS_CLK_VOTE), GCC_R (GCC_PCIE_WIFI_CLKREF));
+  Log (L"  clk cfg %08x mstr %08x slv %08x q2a %08x\r\n", GCC_R (GCC_PCIE0_CFG_AHB_CBCR),
+       GCC_R (GCC_PCIE0_MSTR_AXI_CBCR), GCC_R (GCC_PCIE0_SLV_AXI_CBCR), GCC_R (GCC_PCIE0_SLV_Q2A_CBCR));
+  Log (L"  clk aux %08x pipe %08x tbu %08x %08x\r\n", GCC_R (GCC_PCIE0_AUX_CBCR), GCC_R (GCC_PCIE0_PIPE_CBCR),
+       GCC_R (GCC_DDRSS_PCIE_SF_TBU), GCC_R (GCC_AGGRE_NOC_PCIE_TBU));
+  // Reading an unpowered or unclocked controller would hang the bus.
+  if (((Gdsc & BIT31) == 0) || ClockIsOff (GCC_PCIE0_CFG_AHB_CBCR) || ClockIsOff (GCC_PCIE0_MSTR_AXI_CBCR) ||
+      ClockIsOff (GCC_PCIE0_SLV_AXI_CBCR) || ClockIsOff (GCC_PCIE0_SLV_Q2A_CBCR)) {
+    Log (L"  the PCIe controller has no power or clocks\r\n");
+    return FALSE;
+  }
+  LinkStatus (&State, &Active);
+  Log (L"  ltssm %02x lnksta %08x\r\n", State, DBI_R (DBI_LNKCTL_STA));
+  return Active;
+}
+
 STATIC
 VOID
 EFIAPI
@@ -1376,7 +1444,9 @@ MunchPcieReadyToBoot (
     // Power the chip off and start over, so Windows gets it untouched by the test.
     PinsInit ();
     MicroSecondDelay (100000);
-    BringUp ();
+    if (BringUp ()) {
+      WifiHandoverTestPrepare ();
+    }
     WifiLoadSelfTestSummary ();
   }
   LogFlush ();

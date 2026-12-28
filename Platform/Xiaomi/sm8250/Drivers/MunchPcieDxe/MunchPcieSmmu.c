@@ -253,6 +253,31 @@ AllowStream (
        Ok ? "OK" : "FAILED");
 }
 
+BOOLEAN
+SmmuWifiPasses (
+  VOID
+  )
+{
+  UINT32   I;
+  UINT32   S2cr;
+  UINT32   Sctlr;
+  BOOLEAN  Ok;
+
+  for (I = 0; I < mGroups; I++) {
+    if (SmrMatches (SMMU_R (SMMU_SMR (I)), SID_WIFI)) {
+      S2cr  = SMMU_R (SMMU_S2CR (I));
+      Sctlr = (mBypassBank != NO_INDEX) ? SMMU_R (mBypassBankOffset) : 0;
+      Ok    = (S2CR_TYPE (S2cr) == S2CR_TYPE_BYPASS) ||
+              ((S2CR_TYPE (S2cr) == S2CR_TYPE_TRANS) && (S2CR_CBNDX (S2cr) == mBypassBank) && ((Sctlr & SCTLR_M) == 0));
+      Log (L"  smmu cr0 %08x entry %u s2cr %08x sctlr %08x %a\r\n", SMMU_R (SMMU_CR0), I, S2cr, Sctlr,
+           Ok ? "ok" : "CHANGED");
+      return Ok;
+    }
+  }
+  Log (L"  smmu: no entry for the chip\r\n");
+  return FALSE;
+}
+
 VOID
 SmmuFaultsClear (
   VOID

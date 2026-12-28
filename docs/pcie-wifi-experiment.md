@@ -241,3 +241,17 @@ only SHA-256 hashes, so a wrong part should give an error of its own.
 * The driver's steps fail with `EF110000`: the sequence or timing is the cause.
 * Only the version without the wait does: the boot ROM is not ready when Windows rings the doorbell.
 * A damaged image does: in Windows the chip reads wrong contents, and the case tells which part.
+
+**Result of the fourth version (5332512):** the driver's own steps and waits work: loaded after 339 ms and started.
+Without the last wait the chip does not answer within 1 s (error 0). The damaged file header is refused with
+`EF0A0104` after 178 ms, the 4 KB image with `EF0A0125` after 177 ms. The damaged hash table byte is not checked: that
+image loads and starts. No SMMU or AER errors. So `EF110000` with `DBG1` 0 has not been reproduced outside Windows, and
+the driver's sequence, its timing and these kinds of wrong contents are ruled out.
+
+**Fifth version:** one download with the driver's steps before the operating system starts, and one at the end of
+`ExitBootServices`, after the other drivers' handlers. The second result is only shown on the screen for 10 seconds,
+because files cannot be written any more. It also prints the PCIe power, clock and link state and checks the SMMU entry
+first, and does not start the download if one of them is gone (that could freeze the phone).
+
+* The second download fails with `EF110000`: something the firmware switches off at the handover is the cause.
+* Both work: the cause is something Windows does later (PCIe settings, power management, memory access).

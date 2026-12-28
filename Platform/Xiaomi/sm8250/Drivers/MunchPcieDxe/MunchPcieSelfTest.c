@@ -3,8 +3,9 @@
 
   The Windows driver stops at "MHIDownloadSBL: ERROR - image transfer failed", error 0xEF110000, and that
   code is not documented.  The same download from here works, also with Windows' size (256 KB), address
-  (0xFFE34000) and message interrupts, and the loaded code then starts.  The cases repeat the driver's own reset
-  steps and timing, and look for the kind of wrong image that gives the driver's error code.
+  (0xFFE34000), message interrupts, reset steps and timing, and the loaded code then starts.  So the test runs twice:
+  before the operating system starts, and once more at the end of ExitBootServices, when the other firmware drivers
+  have dropped their power and clock requests.
 
   Do not add a case that removes the chip's SMMU entry: that froze the phone until its watchdog reset it.
 
@@ -30,13 +31,8 @@
 #define LOAD_SIZE               0x80000U         // the buffer holds what Linux would announce
 #define WINDOWS_LOAD_SIZE       0x40000U         // the Windows driver announces 256 KB
 #define WINDOWS_ADDRESS         0xFFE34000U      // where Windows puts the image
-
-// Where the image can be damaged.  It is not signed: a table of SHA-256 hashes covers every segment.
-#define DAMAGE_NONE             0xFFFFFFFFU
-#define DAMAGE_ELF_HEADER       0x20U            // section table offset: unused, but covered by a hash
-#define DAMAGE_HASH_HEADER      0x1004U          // version of the hash table
-#define FIRST_PAGE              0x1000U
 #define START_TIMEOUT_MS        1000U            // for the loaded code to report in
+#define HANDOVER_HOLD_US        10000000U        // for a photo of the result
 #define LOAD_TIMEOUT_MS         1000U
 #define PBL_TIMEOUT_MS          500U
 
@@ -113,19 +109,6 @@
 #define BHIE_CLEAR_COUNT        7U
 #define EXECENV_BOOT_ROM        0U
 
-typedef enum {
-  ResetLinux,                                    // waits until the boot ROM reports in
-  ResetDriver,                                   // the Windows driver's steps and waits
-  ResetDriverNoWait                              // the same, but rings the doorbell right after the last reset
-} RESET_STEPS;
-
-typedef struct {
-  CONST CHAR16  *Name;
-  RESET_STEPS   Reset;
-  UINT32        Damage;                          // offset of a byte to flip, or DAMAGE_NONE
-  UINT32        Keep;                            // this many bytes of the image, zeros after them
-} LOAD_CASE;
-
 typedef struct {
   BOOLEAN  Ran;
   UINT32   Status;
@@ -135,25 +118,20 @@ typedef struct {
   UINT32   Ms;
 } LOAD_RESULT;
 
-STATIC CONST LOAD_CASE  mCases[] = {
-  { L"driver's reset steps",      ResetDriver,       DAMAGE_NONE,        LOAD_SIZE  },
-  { L"driver's steps, no wait",   ResetDriverNoWait, DAMAGE_NONE,        LOAD_SIZE  },
-  { L"damaged file header",       ResetLinux,        DAMAGE_ELF_HEADER,  LOAD_SIZE  },
-  { L"damaged hash table",        ResetLinux,        DAMAGE_HASH_HEADER, LOAD_SIZE  },
-  { L"only the first 4 KB",       ResetLinux,        DAMAGE_NONE,        FIRST_PAGE }
-};
-
 // Registers the Windows driver sets to 0 before it resets the chip, in its order
 STATIC CONST UINT16  mDriverClears[] = {
   0x58, 0x60, 0x68, 0x70, 0x10, 0x5C, 0x58, 0x64, 0x60, 0x6C, 0x68, 0x84, 0x9C, 0x80, 0x98, 0x8C, 0xA4, 0x88, 0xA0
 };
 STATIC CONST UINT16  mDriverClearsLast[] = { 0x360, 0x368, 0x394, 0x39C };
 
-STATIC LOAD_RESULT  mResults[ARRAY_SIZE (mCases)];
+STATIC LOAD_RESULT  mResult;                     // of the run before the operating system starts
 STATIC UINT32       mBar;
 STATIC UINT32       mBhi;
 STATIC UINT32       mRpCfg;
 STATIC UINT32       mEpCfg;
+STATIC UINT8        *mHandoverBuffer;
+STATIC UINT8        *mHandoverImage;
+STATIC EFI_EVENT    mHandoverEvent;
 
 STATIC
 UINT32
@@ -252,7 +230,7 @@ DriverClearDebug (
 STATIC
 VOID
 ChipResetLikeDriver (
-  IN BOOLEAN  Wait
+  VOID
   )
 {
   UINT32  Reset;
@@ -279,11 +257,9 @@ ChipResetLikeDriver (
 
   ChipRead (MHI_STATUS);
   ChipWrite (MHI_CTRL, MHI_CTRL_RESET);
-  if (Wait) {
-    MicroSecondDelay (10000);
-    DriverClearDebug ();
-    ChipRead (mBhi + BHI_EXECENV);
-  }
+  MicroSecondDelay (10000);
+  DriverClearDebug ();
+  ChipRead (mBhi + BHI_EXECENV);
 }
 
 /** Offset of the Advanced Error Reporting capability, 0 if there is none. **/
@@ -447,16 +423,11 @@ LogLink (
 STATIC
 VOID
 FillBuffer (
-  IN UINT8            *Buffer,
-  IN CONST UINT8      *Image,
-  IN CONST LOAD_CASE  *Case
+  IN UINT8        *Buffer,
+  IN CONST UINT8  *Image
   )
 {
-  ZeroMem (Buffer, LOAD_SIZE);
-  CopyMem (Buffer, Image, Case->Keep);
-  if (Case->Damage != DAMAGE_NONE) {
-    Buffer[Case->Damage] ^= 0xFFU;
-  }
+  CopyMem (Buffer, Image, LOAD_SIZE);
   WriteBackInvalidateDataCacheRange (Buffer, LOAD_SIZE);
   MemoryFence ();
 }
@@ -530,32 +501,29 @@ Verdict (
 
 STATIC
 LOAD_RESULT
-RunCase (
-  IN CONST LOAD_CASE  *Case,
-  IN UINT32           Session,
-  IN UINT8            *Buffer,
-  IN CONST UINT8      *Image
+RunOnce (
+  IN CONST CHAR16  *Name,
+  IN UINT32        Session,
+  IN UINT8         *Buffer,
+  IN CONST UINT8   *Image
   )
 {
   LOAD_RESULT  Result;
 
   ZeroMem (&Result, sizeof (Result));
-  Log (L"  test %u: %s @%lx\r\n", Session, Case->Name, (UINT64)(UINTN)Buffer);
+  Log (L"  test %u: %s @%lx\r\n", Session, Name, (UINT64)(UINTN)Buffer);
   LogFlush ();
   if (!ChipReset ()) {
     return Result;
   }
-  FillBuffer (Buffer, Image, Case);
+  FillBuffer (Buffer, Image);
   MsiSetup (MSI_BASE);
   LogLink ();
   PcieErrorsClear (mRpCfg);
   PcieErrorsClear (mEpCfg);
   SmmuFaultsClear ();
   LogFlush ();
-  if (Case->Reset != ResetLinux) {
-    ChipResetLikeDriver (Case->Reset == ResetDriver);
-  }
-
+  ChipResetLikeDriver ();
   Result = Download ((UINT64)(UINTN)Buffer, WINDOWS_LOAD_SIZE, Session);
 
   Log (L"    %a after %u ms: err %08x dbg %08x %08x %08x intvec %08x\r\n", Verdict (&Result), Result.Ms,
@@ -573,22 +541,33 @@ RunCase (
   return Result;
 }
 
+/** Give the chip an address for its registers and let it use the bus. **/
 STATIC
 VOID
-RunAll (
-  IN UINT8        *Buffer,
-  IN CONST UINT8  *Image
+ChipOpen (
+  VOID
   )
 {
-  UINTN  I;
+  MmioWrite32 (mEpCfg + CFG_BAR0, mBar);
+  MmioWrite32 (mEpCfg + CFG_BAR1, 0);
+  MmioWrite32 (mEpCfg + CFG_COMMAND, CMD_MEMORY | CMD_BUS_MASTER | CMD_INTX_OFF);
+  Log (L"  bar0 %08x cmd %08x rp cmd %08x\r\n", MmioRead32 (mEpCfg + CFG_BAR0), MmioRead32 (mEpCfg + CFG_COMMAND),
+       MmioRead32 (mRpCfg + CFG_COMMAND));
+}
 
-  for (I = 0; I < ARRAY_SIZE (mCases); I++) {
-    if (MmioRead32 (mEpCfg) == 0xFFFFFFFFU) {
-      Log (L"  chip is gone from the bus: stop\r\n");
-      return;
-    }
-    mResults[I] = RunCase (&mCases[I], (UINT32)I + 1, Buffer, Image);
+/** Stop the chip, so its buffer can be used for something else, and leave it as the OS expects it: switched off. **/
+STATIC
+VOID
+ChipClose (
+  VOID
+  )
+{
+  if (MmioRead32 (mEpCfg) != 0xFFFFFFFFU) {
+    ChipReset ();
+    MmioWrite32 (mEpCfg + CFG_COMMAND, 0);
+    MmioWrite32 (mEpCfg + CFG_BAR0, 0);
   }
+  MicroSecondDelay (10000);
 }
 
 /** LOAD_SIZE bytes below (AllocateMaxAddress) or at (AllocateAddress) an address, or NULL. **/
@@ -609,6 +588,40 @@ GetBuffer (
   return (UINT8 *)(UINTN)Address;
 }
 
+/** The image and a buffer for the chip, where Windows has it if that is free.  FALSE: nothing is allocated. **/
+STATIC
+BOOLEAN
+GetImageAndBuffer (
+  OUT UINT8  **Image,
+  OUT UINT8  **Buffer
+  )
+{
+  *Image = ReadImage (WINDOWS_IMAGE);
+  if (*Image == NULL) {
+    return FALSE;
+  }
+  *Buffer = GetBuffer (AllocateAddress, WINDOWS_ADDRESS);
+  if (*Buffer == NULL) {
+    *Buffer = GetBuffer (AllocateMaxAddress, MAX_UINT32);
+  }
+  if (*Buffer == NULL) {
+    FreePool (*Image);
+    return FALSE;
+  }
+  return TRUE;
+}
+
+STATIC
+VOID
+FreeImageAndBuffer (
+  IN UINT8  *Image,
+  IN UINT8  *Buffer
+  )
+{
+  FreePool (Image);
+  gBS->FreePages ((EFI_PHYSICAL_ADDRESS)(UINTN)Buffer, EFI_SIZE_TO_PAGES (LOAD_SIZE));
+}
+
 VOID
 WifiLoadSelfTest (
   IN UINT32  RpCfg,
@@ -623,38 +636,73 @@ WifiLoadSelfTest (
   mRpCfg = RpCfg;
   mEpCfg = EpCfg;
   mBar   = Bar;
-
-  Image = ReadImage (WINDOWS_IMAGE);
-  if (Image == NULL) {
+  if (!GetImageAndBuffer (&Image, &Buffer)) {
     return;
   }
-  Buffer = GetBuffer (AllocateAddress, WINDOWS_ADDRESS);
-  if (Buffer == NULL) {
-    Buffer = GetBuffer (AllocateMaxAddress, MAX_UINT32);
+  if (WifiLinkIsUp () && SmmuWifiPasses ()) {
+    ChipOpen ();
+    mResult = RunOnce (L"before the OS starts", 1, Buffer, Image);
+    ChipClose ();
   }
-  if (Buffer == NULL) {
-    FreePool (Image);
+  FreeImageAndBuffer (Image, Buffer);
+  LogFlush ();
+}
+
+/** Last ExitBootServices step.  No boot services: no memory, no files, no console. **/
+STATIC
+VOID
+EFIAPI
+HandoverTest (
+  IN EFI_EVENT  Event,
+  IN VOID       *Context
+  )
+{
+  LogSwitchToLate ();
+  Log (L"MunchPcie: OS handover test\r\n");
+  // Without power or the SMMU entry a download would freeze the phone.
+  if (WifiLinkIsUp () && SmmuWifiPasses ()) {
+    ChipOpen ();
+    RunOnce (L"during the handover", 2, mHandoverBuffer, mHandoverImage);
+    ChipClose ();
+  } else {
+    Log (L"  NOT RUN\r\n");
+  }
+  Log (L"Take a photo now. The OS continues in 10 seconds.\r\n");
+  MicroSecondDelay (HANDOVER_HOLD_US);
+}
+
+/** ExitBootServices handlers run newest first.  Queue the test behind all of them. **/
+STATIC
+VOID
+EFIAPI
+HandoverStarts (
+  IN EFI_EVENT  Event,
+  IN VOID       *Context
+  )
+{
+  gBS->SignalEvent (mHandoverEvent);
+}
+
+VOID
+WifiHandoverTestPrepare (
+  VOID
+  )
+{
+  EFI_EVENT  Exit;
+
+  if (!GetImageAndBuffer (&mHandoverImage, &mHandoverBuffer)) {
     return;
   }
-  MmioWrite32 (EpCfg + CFG_BAR0, Bar);
-  MmioWrite32 (EpCfg + CFG_BAR1, 0);
-  MmioWrite32 (EpCfg + CFG_COMMAND, CMD_MEMORY | CMD_BUS_MASTER | CMD_INTX_OFF);
-  Log (L"  bar0 %08x cmd %08x rp cmd %08x\r\n", MmioRead32 (EpCfg + CFG_BAR0), MmioRead32 (EpCfg + CFG_COMMAND),
-       MmioRead32 (RpCfg + CFG_COMMAND));
-  LogFlush ();
-
-  RunAll (Buffer, Image);
-
-  // Stop the chip before its buffer is given back.
-  if (MmioRead32 (EpCfg) != 0xFFFFFFFFU) {
-    ChipReset ();
-    MmioWrite32 (EpCfg + CFG_COMMAND, 0);
-    MmioWrite32 (EpCfg + CFG_BAR0, 0);
+  if (EFI_ERROR (gBS->CreateEvent (EVT_NOTIFY_SIGNAL, TPL_CALLBACK, HandoverTest, NULL, &mHandoverEvent))) {
+    FreeImageAndBuffer (mHandoverImage, mHandoverBuffer);
+    return;
   }
-  MicroSecondDelay (10000);
-  FreePool (Image);
-  gBS->FreePages ((EFI_PHYSICAL_ADDRESS)(UINTN)Buffer, EFI_SIZE_TO_PAGES (LOAD_SIZE));
-  LogFlush ();
+  if (EFI_ERROR (gBS->CreateEvent (EVT_SIGNAL_EXIT_BOOT_SERVICES, TPL_CALLBACK, HandoverStarts, NULL, &Exit))) {
+    gBS->CloseEvent (mHandoverEvent);
+    FreeImageAndBuffer (mHandoverImage, mHandoverBuffer);
+    return;
+  }
+  Log (L"handover test is ready: have a camera at hand\r\n");
 }
 
 VOID
@@ -662,11 +710,6 @@ WifiLoadSelfTestSummary (
   VOID
   )
 {
-  UINTN  I;
-
-  Log (L"self-test results:\r\n");
-  for (I = 0; I < ARRAY_SIZE (mCases); I++) {
-    Log (L"  %u %s: %a, err %08x dbg1 %08x, %u ms\r\n", (UINT32)I + 1, mCases[I].Name, Verdict (&mResults[I]),
-         mResults[I].Error, mResults[I].Debug1, mResults[I].Ms);
-  }
+  Log (L"self-test result: %a, err %08x dbg1 %08x, %u ms\r\n", Verdict (&mResult), mResult.Error, mResult.Debug1,
+       mResult.Ms);
 }

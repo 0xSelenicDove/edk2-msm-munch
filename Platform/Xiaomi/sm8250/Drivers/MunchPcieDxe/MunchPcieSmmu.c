@@ -64,7 +64,11 @@
 // Untranslated accesses are made write-back cacheable (RACFG = RA, WACFG = WA, MTCFG, MemAttr = 0xF), as
 // Qualcomm's Android driver does for dma-coherent devices.  RC0 is one, and our ACPI says _CCA = 1, so
 // Windows leaves data in the CPU caches.  With 0 here the chip may read stale RAM.
-#define SCTLR_COHERENT_BYPASS   0x0A1F0000U
+//
+// HUPCF: keep serving the chip while an earlier fault is still recorded.  Windows never clears faults, and one is
+// recorded in every boot.  Without this bit the chip then got no usable data and refused its firmware (code 10).
+#define SCTLR_HUPCF             BIT8
+#define SCTLR_COHERENT_BYPASS   (0x0A1F0000U | SCTLR_HUPCF)
 
 #define NO_INDEX                0xFFFFFFFFU
 

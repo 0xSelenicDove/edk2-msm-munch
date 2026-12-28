@@ -360,3 +360,13 @@ already failed proves little, including the clearing of the old SMMU fault.
 and CFRE both 0 in `SCTLR`, the SMMU may answer every later read with zeros while it is recorded. munchload now clears
 it right after the switching, before the fourth download. If that loads, the fix belongs in `MunchPcieSmmu.c` (HUPCF),
 and the source of the fault is still to be found.
+
+**Result (14963de): the old SMMU fault is the cause of the failed downloads.** With the fault cleared after the
+switching (FSR 2 -> 0), the fourth and fifth downloads load in Windows in 339 ms and the loaded code starts (execution
+environment 1, MHI status 0x101), also with the PCI settings Windows had made. No new fault appeared. The run before,
+the same without the clearing, failed. The Qualcomm driver still ended with code 10 when it was switched on afterwards;
+its messages were not recorded, so the reason is not known.
+
+**Lasting fix:** `SCTLR` = 0x0A1F0100. HUPCF (bit 8) makes the SMMU serve the chip while an earlier fault is still
+recorded. Open: what causes the fault. It is a level 1 translation fault on a read, at another address in every boot,
+although translation is off in that context bank.

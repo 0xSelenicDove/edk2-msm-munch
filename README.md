@@ -39,6 +39,7 @@
 * **USB host works:** `MunchOtgDxe` powers the port (VBUS) and `MunchUsbDxe` brings the USB controller up in host mode before Windows starts, so a **USB mouse/keyboard works in Windows** through Windows' standard xHCI driver.
 * **Touchscreen works:** `MunchTouchDxe` powers the FocalTech controller (RPMh rails, reset, SPI engine) and a small Windows driver, `munchfts` (`windows/munchfts`), reports touches to Windows as a 10-point HID touchscreen. See [Touchscreen](#touchscreen-munchfts).
 * **Wi-Fi works:** `MunchPcieDxe` powers the QCA6390, brings up its PCIe link and lets it reach memory, so Qualcomm's Windows driver can run it. See [Wi-Fi](#wifi).
+* **Random `CLOCK_WATCHDOG_TIMEOUT` crashes fixed:** Windows was given the memory where the Android kernel of the boot image loads. One page there (`0xA2200000`, the kernel's RTIC table) freezes any CPU core that clears it. That 64 MB area is now reserved, and `sfc /scannow`, which used to crash every time, finishes.
 * **Quiet start:** only the logo and the boot menu hint; driver status text is switched off (`MUNCH_QUIET_BOOT`).
 
 ---
@@ -79,6 +80,8 @@ Command line equivalent: `python3 woa_installer.py --iso Win11_ARM64.iso --repo 
 
 > [!NOTE]
 > At the very last shutdown/restart step Windows shows an `INTERNAL_POWER_ERROR` blue screen (known firmware issue). Hold the power button to restart; the install is fine. If the first boot of Windows setup ever fails, reinstall rather than retrying.
+>
+> The same error can appear a few minutes after the screen turns off. Until that is fixed, set the screen to never turn off in Windows' power settings.
 
 > [!IMPORTANT]
 > Use the **installer ZIP**. The plain `boot-munch.img` is boot header v1 and the bootloader rejects it; stock `boot` is header v3.
@@ -133,6 +136,7 @@ bcdedit /store BCD /set {default} bootstatuspolicy IgnoreAllFailures
 ### 3. `MEMORY_MANAGEMENT` BSOD / Windows freezes at the spinner
 * Use the build from `master` as-is. The memory map here keeps the layout that reaches the desktop.
 * Do **not** limit RAM or change the memory map without testing: a 4 GB-limited map and a hand-merged USB/menu build both froze at the spinner during bring-up.
+* Keep `0xA0000000`–`0xA3FFFFFF` reserved in `PlatformMemoryMapLib`. It looks like free RAM, but it holds the Android kernel with its RTIC table, and Windows hangs when it clears that page.
 
 ---
 
@@ -184,7 +188,7 @@ There is no working PEP on this platform, so Qualcomm's SPI/GPIO drivers cannot 
 * **Installing the driver:** this repository does not contain it. Get `qcwlan6800sc8180.cab` (version **1.0.1700**) from `8180_CLS/200.0.70.0` in [WOA-Project/Qualcomm-Reference-Drivers](https://github.com/WOA-Project/Qualcomm-Reference-Drivers), unpack it into an empty folder (`expand qcwlan6800sc8180.cab -F:* C:\wlan`), then run `pnputil /add-driver C:\wlan\qcwlan6800sc8180.inf /install` from an elevated prompt. Use this version: 1.0.2000, 1.0.2140 and 1.0.2160 crashed Windows here. That was before the memory fix, and they have not been tried again.
 * Known gaps:
   * The driver uses its generic radio settings instead of the phone's own, so range and speed may be lower than in Android.
-  * The MAC address is a generic one from that driver, not the phone's own. Two phones with this setup may have the same address, so do not use them on the same network.
+  * The MAC address is a generic one made up by that driver, not the phone's own, and it changes at every start. Networks that only admit known devices may refuse it or see a new device each time.
   * **The Wi-Fi chip can access all of the phone's memory**, because the SMMU does not restrict it. A PC without an IOMMU behaves the same way, but Android on this phone is stricter.
 
 See [docs/pcie-wifi-experiment.md](docs/pcie-wifi-experiment.md) for the full investigation.

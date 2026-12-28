@@ -38,6 +38,10 @@
 > [!NOTE]
 > 最后一次关机 / 重启时 Windows 会蓝屏 `INTERNAL_POWER_ERROR`（已知的固件问题，不影响数据）。长按电源键重启即可。
 >
+> 屏幕关闭几分钟后也可能出现同样的错误。修复之前，请在 Windows 电源设置中将屏幕设为永不关闭。
+>
+> 随机出现的 `CLOCK_WATCHDOG_TIMEOUT` 蓝屏已修复：引导镜像中 Android 内核所在的 64 MB 内存现在已保留，不再交给 Windows 使用。
+>
 > 请使用 **安装器 ZIP**（boot header v3）；单独的 `boot-munch.img` 会被 Bootloader 拒绝。
 
 ### Wi-Fi 驱动
@@ -47,7 +51,7 @@
 已知不足：
 
 * 驱动使用通用射频参数，信号和速度可能不如 Android。
-* MAC 地址是驱动自带的通用地址，两台这样的手机地址可能相同，请不要在同一个网络中同时使用。
+* MAC 地址由驱动生成，不是手机自己的地址，而且每次启动都会变化。只允许已登记设备的网络可能会拒绝连接，或每次都把它当作新设备。
 * SMMU 没有限制 Wi-Fi 芯片，**它可以访问手机的全部内存**。
 
 详细过程见 [docs/pcie-wifi-experiment.md](docs/pcie-wifi-experiment.md)（英文）。

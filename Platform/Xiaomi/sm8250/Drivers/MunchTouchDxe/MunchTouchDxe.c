@@ -54,6 +54,18 @@ TPrint (
   gST->ConOut->OutputString (gST->ConOut, Buffer);
 }
 
+/** Keep the TPrint log on screen long enough to read it.  Nothing to read, no wait. **/
+STATIC
+VOID
+THold (
+  IN UINTN  Microseconds
+  )
+{
+  if (MUNCH_TOUCH_VERBOSE) {
+    MicroSecondDelay (Microseconds);
+  }
+}
+
 // ---------------------------------------------------------------- clocks (GCC)
 #define GCC_BASE              0x00100000U
 #define GCC_QUP_VOTE_REG      0x52008U       // bit6 wrap0 M-AHB, bit7 S-AHB, bit14 SE4 clock
@@ -988,12 +1000,12 @@ MunchTouchReadyToBoot (
 
   if (((Fw >> 8) & 0xFFU) != SPI_PROTOCOL) {
     TPrint (L"  SE4 firmware is not SPI (proto %u): stopping\r\n", (Fw >> 8) & 0xFF);
-    MicroSecondDelay (3000000);
+    THold (3000000);
     return;
   }
   if ((SE_READ (GENI_IF_DISABLE_RO) & BIT0) != 0) {
     TPrint (L"  SE4 FIFO interface disabled (GPI DMA only): stopping\r\n");
-    MicroSecondDelay (3000000);
+    THold (3000000);
     return;
   }
 
@@ -1016,11 +1028,12 @@ MunchTouchReadyToBoot (
     TPrint (L"  last attempt raw: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x  %r\r\n",
            Raw[0], Raw[1], Raw[2], Raw[3], Raw[4], Raw[5], Raw[6], Raw[7], Raw[8], Raw[9], S1);
     Print (L"  Touch chip ID: NOT READ (%r) m_irq %08x\r\n", S1, SE_READ (GENI_M_IRQ_STATUS));
+    MicroSecondDelay (1000000);
   } else {
     TPrint (L"MunchTouch: chip ID %02x %02x\r\n", Id1, Id2);
   }
 
-  MicroSecondDelay (MUNCH_TOUCH_VERBOSE ? 20000000 : 1000000);
+  THold (20000000);
 }
 
 EFI_STATUS

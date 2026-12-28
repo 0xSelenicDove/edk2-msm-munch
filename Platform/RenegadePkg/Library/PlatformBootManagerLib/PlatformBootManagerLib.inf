@@ -77,6 +77,7 @@
   gEfiFileSystemInfoGuid
   gEfiFileSystemVolumeLabelInfoIdGuid
   gEfiEndOfDxeEventGroupGuid
+  gEfiEventReadyToBootGuid
   gEfiTtyTermGuid
   gUefiShellFileGuid
   gLinuxSimpleMassStorageGuid

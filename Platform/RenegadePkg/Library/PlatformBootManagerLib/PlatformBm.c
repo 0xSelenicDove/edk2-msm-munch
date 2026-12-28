@@ -625,6 +625,52 @@ VOID HandleCapsules(VOID)
 
 #define VERSION_STRING_PREFIX L"Tianocore/EDK2 firmware version "
 
+#ifdef MUNCH_QUIET_BOOT
+/** Clear the menu screen, so none of it is left behind the Windows logo. **/
+STATIC
+VOID EFIAPI ClearScreenBeforeOs(IN EFI_EVENT Event, IN VOID *Context)
+{
+  gST->ConOut->ClearScreen(gST->ConOut);
+}
+
+/**
+  All ReadyToBoot handlers are queued before the first one runs, so an event
+  signalled from here runs after the last of them.
+**/
+STATIC
+VOID EFIAPI QueueClearScreen(IN EFI_EVENT Event, IN VOID *Context)
+{
+  gBS->SignalEvent((EFI_EVENT)Context);
+}
+
+/**
+  Keep the menu screen while the ReadyToBoot drivers work, and clear it only
+  when they are done.
+**/
+STATIC
+VOID RegisterClearScreenBeforeOs(VOID)
+{
+  EFI_STATUS Status;
+  EFI_EVENT  ClearEvent;
+  EFI_EVENT  ReadyToBootEvent;
+
+  Status = gBS->CreateEvent(
+      EVT_NOTIFY_SIGNAL, TPL_CALLBACK, ClearScreenBeforeOs, NULL, &ClearEvent);
+  if (EFI_ERROR(Status)) {
+    DEBUG((DEBUG_ERROR, "%a: no clear event: %r\n", __FUNCTION__, Status));
+    return;
+  }
+
+  Status = gBS->CreateEventEx(
+      EVT_NOTIFY_SIGNAL, TPL_CALLBACK, QueueClearScreen, ClearEvent,
+      &gEfiEventReadyToBootGuid, &ReadyToBootEvent);
+  if (EFI_ERROR(Status)) {
+    DEBUG((DEBUG_ERROR, "%a: no ReadyToBoot event: %r\n", __FUNCTION__, Status));
+    gBS->CloseEvent(ClearEvent);
+  }
+}
+#endif
+
 /**
   Do the platform specific action after the console is ready
   Possible things that can be done in PlatformBootManagerAfterConsole:
@@ -797,6 +843,10 @@ VOID EFIAPI PlatformBootManagerAfterConsole(VOID)
 #endif
 
   PlatformSetup();
+
+#ifdef MUNCH_QUIET_BOOT
+  RegisterClearScreenBeforeOs();
+#endif
 }
 
 /**
@@ -814,11 +864,13 @@ VOID EFIAPI PlatformBootManagerWaitCallback(UINT16 TimeoutRemain)
 
   Timeout = PcdGet16(PcdPlatformBootTimeOut);
 
+#ifndef MUNCH_QUIET_BOOT
   if (Timeout != 0 && TimeoutRemain <= 0) {
     gST->ConOut->ClearScreen(gST->ConOut);
     BootLogoEnableLogo ();
     return;
   }
+#endif
 
   Black.Raw = 0x00000000;
   White.Raw = 0x00FFFFFF;

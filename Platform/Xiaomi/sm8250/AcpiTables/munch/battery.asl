@@ -9,7 +9,8 @@
 // register helpers of GED0 (power_button.asl).  GED0 also takes the charger's interrupts and
 // notifies both devices below, so Windows sees the cable going in or out at once.
 //
-// Everything here is read-only for the gauge and the charging settings.
+// The gauge and the charging settings are only read.  The one thing written is the switch of the
+// phone's own 5 V output (OTGC), which would otherwise hide a charger.
 //
 // Register layout: Linux gcc-sm8250.c, i2c-qcom-geni.c and Xiaomi's bq27z561_fg_munch.c.
 
@@ -23,6 +24,11 @@ Device (ADP1)
     Name (CH10, Ones)
     Name (CH11, Ones)
     Name (CH13, Ones)
+    // The same for the USB-C port, and the channel that may write to the power path.
+    Name (CH15, Ones)
+    Name (WR11, Ones)
+    // One once the port has reported something attached.
+    Name (SEEN, Zero)
     // Last state given to Windows.
     Name (LAST, Zero)
 
@@ -47,8 +53,60 @@ Device (ADP1)
             If (Local2 == 0x00021000)     { CH10 = Local1 }
             ElseIf (Local2 == 0x00021100) { CH11 = Local1 }
             ElseIf (Local2 == 0x00021300) { CH13 = Local1 }
+            ElseIf (Local2 == 0x00021500) { CH15 = Local1 }
+            If (Local2 == 0x00021100)
+            {
+                If ((\_SB.GED0.RD32 (0x0C40A700 + (Local1 << 2)) & 0x07) == Zero) { WR11 = Local1 }
+            }
             Local1++
         }
+        OTGC ()
+    }
+
+    // Switch the phone's own 5 V output.  The firmware (MunchOtgDxe) always turns it on, for USB
+    // devices.  With it on, the phone feeds its own port and never sees a charger plugged in later.
+    // So: on for a USB device, off for a charger or an empty port, unchanged if unsure.
+    Method (OTGC, 0, Serialized)
+    {
+        Local0 = CRD (CH11, 0x40)               // DCDC_CMD_OTG, bit 0: 5 V output on
+        If ((WR11 == Ones) || (Local0 == Ones))
+        {
+            Return
+        }
+        Local0 &= One
+        Local1 = Local0                         // wanted state
+        Local2 = CRD (CH15, 0x09)               // state machine, bit 5: attached
+        Local3 = CRD (CH15, 0x0B)               // misc status, bit 6: phone is the power source
+        If (USBP ())
+        {
+            Local1 = Zero
+        }
+        ElseIf ((Local2 != Ones) && (Local3 != Ones))
+        {
+            If (Local2 & 0x20)
+            {
+                SEEN = One
+                // Source status (0x1508), bits 2-4: a device that wants power.
+                Local1 = ((Local3 & 0x40) && (CRD (CH15, 0x08) & 0x1C))
+            }
+            ElseIf (SEEN)
+            {
+                Local1 = Zero
+            }
+        }
+        If (Local1) { Local1 = One }
+        If (Local1 != Local0)
+        {
+            \_SB.GED0.SPBT (WR11, 0x40, One, Local1)
+        }
+    }
+
+    // One if the phone runs from its USB input.
+    Method (USBP, 0, Serialized)
+    {
+        // POWER_PATH_STATUS (0x110B), bit 4: USB input in use, bit 0: input valid.
+        Local0 = CRD (CH11, 0x0B)
+        Return ((Local0 != Ones) && ((Local0 & 0x11) == 0x11))
     }
 
     // Read a charger register.  Arg0 = channel, Arg1 = register.  Returns Ones if unknown.
@@ -76,6 +134,10 @@ Device (ADP1)
         If ((Local0 == Ones) || ((Local0 & 0x10) == Zero))
         {
             Return (Zero)
+        }
+        If (USBP ())
+        {
+            Return (One)
         }
         // DCDC_CMD_OTG (0x1140), bit 0: the phone itself supplies the 5 V, for a USB device.
         Local0 = CRD (CH11, 0x40)
@@ -359,6 +421,9 @@ Device (BAT0)
         BSTP [2] = 0xFFFFFFFF
         BSTP [3] = 0xFFFFFFFF
         If (RDY == Zero) { Return (BSTP) }
+
+        // In case an interrupt was missed.
+        \_SB.ADP1.OTGC ()
 
         // Give a charger that was just connected up to 3 seconds to start.
         If (PLUG)

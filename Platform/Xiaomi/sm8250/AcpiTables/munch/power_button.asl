@@ -5,7 +5,7 @@
 // SPMI/PMIC drivers, which are not installed here.  Instead Windows' inbox Generic Event Device
 // takes the PMIC arbiter interrupt, and _EVT clears it and notifies a standard power button.
 //
-// The charger (PM8150B, SPMI slave 2) shares that interrupt line, so its two interrupts are handled
+// The charger (PM8150B, SPMI slave 2) shares that interrupt line, so its three interrupts are handled
 // here as well.  They tell Windows to read the battery and charger state again (battery.asl).
 //
 //   PMIC arbiter interrupt -> PDC pin 1 -> SPI 481 -> GSIV 0x201 (level, active high)
@@ -32,6 +32,8 @@ Device (GED0)
     // The same for the charger's battery side (0x10) and USB input (0x13).  Ones = no interrupt.
     Name (CAPD, Ones)
     Name (UAPD, Ones)
+    // And for the USB-C port (0x15).
+    Name (TAPD, Ones)
 
     Method (RD32, 1, Serialized)
     {
@@ -170,12 +172,14 @@ Device (GED0)
                     If (Local4 == 0x01000800)     { PAPD = Local1 }
                     ElseIf (Local4 == 0x01021000) { CAPD = Local1 }
                     ElseIf (Local4 == 0x01021300) { UAPD = Local1 }
+                    ElseIf (Local4 == 0x01021500) { TAPD = Local1 }
                 }
             }
             Local1++
         }
 
         // Power key: press only.  USB input: cable in and out.  Charger: any change of its state.
+        // USB-C port: something attached or detached.
         If (PAPD != Ones)
         {
             If (IRQP (PAPD, 0x01, Zero) == Zero) { PAPD = Ones }
@@ -188,6 +192,10 @@ Device (GED0)
         {
             If (IRQP (CAPD, 0x02, Zero) == Zero) { CAPD = Ones }
         }
+        If (TAPD != Ones)
+        {
+            If (IRQP (TAPD, 0x20, One) == Zero)  { TAPD = Ones }
+        }
 
         // Open the path from the PMIC outwards.
         WR32 (0x0B220114, 0x04)                        // PDC pin 1: level, active high
@@ -195,6 +203,7 @@ Device (GED0)
         If (PAPD != Ones) { IRQE (PAPD, 0x01) }
         If (UAPD != Ones) { IRQE (UAPD, 0x10) }
         If (CAPD != Ones) { IRQE (CAPD, 0x02) }
+        If (TAPD != Ones) { IRQE (TAPD, 0x20) }
     }
 
     Method (_EVT, 1, Serialized)
@@ -211,11 +220,13 @@ Device (GED0)
 
         Local0 = IRQA (UAPD)
         Local1 = IRQA (CAPD)
-        If (Local0)
+        Local2 = IRQA (TAPD)
+        If (Local0 | Local2)
         {
+            \_SB.ADP1.OTGC ()
             \_SB.BAT0.PLUG = One
         }
-        If (Local0 | Local1)
+        If (Local0 | Local1 | Local2)
         {
             Notify (\_SB.ADP1, 0x80)
             Notify (\_SB.BAT0, 0x80)

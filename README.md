@@ -153,13 +153,13 @@ bcdedit /store BCD /set {default} bootstatuspolicy IgnoreAllFailures
 | **Display (GOP framebuffer)** | 🟢 **Working** | 1080 × 2400 framebuffer at `0x9c000000` |
 | **UFS Storage** | 🟢 **Working** | `ufs.asl` |
 | **USB-C host (mouse/keyboard)** | 🟢 **Working** | Firmware brings the controller up in host mode; Windows uses the inbox xHCI driver (`PNP0D10`). The phone's port is USB 2.0 hardware |
-| **USB-C power (VBUS/OTG)** | 🟢 **Working** | `MunchOtgDxe` enables the PM8150B OTG boost |
+| **USB-C power (VBUS/OTG)** | 🟢 **Working** | `MunchOtgDxe` enables the PM8150B OTG boost. In Windows, `battery.asl` then turns it on for a USB device and off for a charger or an empty port, so both can be plugged in at any time. Known limit: a hub that gets its own power **after** it was connected to the phone does not charge the phone. Power the hub first, then connect it (or reconnect it) |
 | **USB-C device mode / role switching** | 🔴 **Not working** | Needs the Type-C manager and a real PEP (see below) |
 | **Touchscreen** | 🟢 **Working** | FocalTech FTS on SPI (QUP SE4). Firmware `MunchTouchDxe` + ACPI `MFTS0001` + Windows driver `munchfts` (VHF touchscreen). The outermost ~25 px at the top edge are hard to reach; no sleep/resume support yet |
 | **Date and time** | 🟢 **Working** | `MunchClockDxe` sets the clock from the PMIC RTC counter plus an offset kept on the ESP (`\EFI\munch\clock.txt`); `tools/windows/munch-clock-sync.ps1` keeps that offset current from Windows |
 | **Wi-Fi** | 🟢 **Working (new)** | QCA6390 on PCIe. Firmware `MunchPcieDxe` + ACPI + Qualcomm's driver 1.0.1700, installed by hand. Tested on one phone: 5 GHz, Wi-Fi 6, WPA2-Enterprise. It works after a short sleep. Long use, long sleep and speed are untested; see [Wi-Fi](#wifi) for the known gaps |
 | **Bluetooth** | 🟡 **Research** | Same QCA6390 over UART; the Windows driver depends on the PEP |
-| **Battery level / charging in Windows** | 🟢 **Working (new)** | Standard ACPI battery and charger (`battery.asl`) that read the I2C fuel gauge directly; Windows' inbox driver is enough. Tested on one phone. The level is the gauge's own, so it can be a few points below Android's smoothed number. Windows polls for changes, so the charger icon can lag a little |
+| **Battery level / charging in Windows** | 🟢 **Working (new)** | Standard ACPI battery and charger (`battery.asl`) that read the I2C fuel gauge directly; Windows' inbox driver is enough. Tested on one phone. The level is the gauge's own, so it can be a few points below Android's smoothed number. The icon follows the charger through its interrupts. No 67 W fast charging: that needs Xiaomi's charge pump software |
 | **Cellular** | 🔴 **Hard** | External SDX55 modem over PCIe/MHI; Windows' cellular stack expects an integrated modem. Use a USB tether or Ethernet adapter meanwhile |
 | **GPU / Audio / Sensors / Camera** | ⚪ **Not started** | Need ACPI nodes and drivers that are not present yet |
 

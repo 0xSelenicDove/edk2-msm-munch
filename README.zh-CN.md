@@ -14,12 +14,12 @@
 | UEFI 启动、开机菜单 | 🟢 可用 | 音量键 / 电源键由 `MunchButtonsDxe` 直接读取 PM8150；可在菜单里"切换到另一个槽"回到 Android |
 | Windows 11 ARM 桌面 | 🟢 可用 | 能进入桌面，自动登录 |
 | 屏幕 (GOP) / UFS 存储 | 🟢 可用 | 1080×2400 |
-| USB-C 主机模式 | 🟢 可用 | 鼠标、键盘、USB 网卡可用（通过 Windows 自带 xHCI 驱动）。USB 设备模式 / 角色切换暂不可用 |
+| USB-C 主机模式 | 🟢 可用 | 鼠标、键盘、USB 网卡可用（通过 Windows 自带 xHCI 驱动）。插入 USB 设备时自动供电，插入充电器时自动充电。已知限制：扩展坞先接手机、后接电源时不会给手机充电；请先给扩展坞接电源，再连接手机。USB 设备模式 / 数据角色切换暂不可用 |
 | 触摸屏 | 🟢 可用 | FocalTech FTS，固件 `MunchTouchDxe` + ACPI `MFTS0001` + Windows 驱动 `munchfts`；顶部边缘约 25 px 较难触到，暂无休眠恢复 |
 | 日期和时间 | 🟢 可用 | `MunchClockDxe` 读取 PMIC RTC 计数器加上 ESP 上的偏移文件；`tools/windows/munch-clock-sync.ps1` 在 Windows 中保持偏移最新 |
 | Wi-Fi | 🟢 可用（新） | QCA6390（PCIe）。固件 `MunchPcieDxe` + ACPI + 高通驱动 1.0.1700（需手动安装，见下文）。仅在一台手机上测试过：5 GHz、Wi-Fi 6、WPA2-Enterprise；短时间睡眠后可正常使用；长时间使用、长时间睡眠和速度尚未测试 |
 | 蓝牙 | 🟡 研究中 | 同一颗 QCA6390，走 UART；Windows 驱动依赖 PEP |
-| Windows 电量 / 充电显示 | 🟢 可用（新） | 标准 ACPI 电池与充电器（`battery.asl`），直接读取 I2C 电量计，使用 Windows 自带驱动即可。仅在一台手机上测试。显示的是电量计原始电量，可能比 Android 低几个百分点；充电图标的变化可能稍有延迟 |
+| Windows 电量 / 充电显示 | 🟢 可用（新） | 标准 ACPI 电池与充电器（`battery.asl`），直接读取 I2C 电量计，使用 Windows 自带驱动即可。仅在一台手机上测试。显示的是电量计原始电量，可能比 Android 低几个百分点。插拔充电器时图标会随之更新。不支持 67 W 快充（需要小米的电荷泵软件） |
 | 蜂窝网络 | 🔴 困难 | 外置 SDX55 基带（PCIe/MHI），暂时请用 USB 共享网络或网线 |
 | GPU / 音频 / 传感器 / 摄像头 | ⚪ 未开始 | 需要 ACPI 节点和驱动 |
 

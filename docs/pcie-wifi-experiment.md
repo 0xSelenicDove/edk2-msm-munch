@@ -288,3 +288,15 @@ a new one appeared. Where the read at 0xFB460000 comes from is not known.
 * What the Windows driver tells the chip was only known from its code. munchpeek now reads the MHI and BHI registers
   (BAR0 + 0..0x2FF) 0.9 s and 1.5 s after the chip is switched on, between the attempts. The self-test logs the same
   registers.
+
+**Result (ad18079): both gaps are closed, neither is the cause.** The firmware test loads in 339 ms with the settings of
+Windows too. In Windows the chip holds the same image address, size and interrupt vector as in the test. After the
+failure `BHI_STATUS` reads `FFFFFFFF` and the debug registers are 0, which may mean that the boot ROM crashed.
+
+**What the test still did not do.** From the driver's code, its start-up sets the hot reset bit (0x1E402BC, bit 4), waits
+100 ms, sets the MHI host reset bit (0x1E40270, bit 31) and resets the chip with both still set. Our test had an extra
+reset in between that clears the first. The driver also sets four registers of the chip's PCIe PHY (0x1E0C0AC = 0x10,
+0x1E0C628 = 0x02, 0x1E0C62C = 0x52, 0x1E0C634 = 0xFF, as Linux' ath11k does) and clears MHI register 0x74.
+
+The self-test now runs three times per start: control, with that reset sequence, and with the PHY registers as well. It
+logs the registers before and after. The test at the OS handover is off (`MUNCH_PCIE_HANDOVER_TEST`).

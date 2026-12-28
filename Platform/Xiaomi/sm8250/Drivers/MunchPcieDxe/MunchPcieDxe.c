@@ -49,6 +49,8 @@
 
 // Load the chip's firmware from here, without Windows (MunchPcieSelfTest.c).  A diagnosis aid: FALSE for normal use.
 #define MUNCH_PCIE_LOAD_TEST TRUE
+// Repeat it while the operating system takes over.  Needs a camera and holds the screen for 10 seconds.
+#define MUNCH_PCIE_HANDOVER_TEST FALSE
 
 // Seconds the boot screen is held so the log can be read.
 #define MUNCH_PCIE_HOLD_US   8000000U
@@ -1444,7 +1446,7 @@ MunchPcieReadyToBoot (
     // Power the chip off and start over, so Windows gets it untouched by the test.
     PinsInit ();
     MicroSecondDelay (100000);
-    if (BringUp ()) {
+    if (BringUp () && MUNCH_PCIE_HANDOVER_TEST) {
       WifiHandoverTestPrepare ();
     }
     WifiLoadSelfTestSummary ();

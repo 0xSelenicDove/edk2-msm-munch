@@ -47,6 +47,7 @@
 #define CFG_LINK_CONTROL        0x80U
 #define LINK_COMMON_CLOCK       BIT6
 #define CFG_DEVCTL_STATUS       0x78U            // PCIe capability is at 0x70 in both devices
+#define DRIVER_HOT_RST_US       100000U          // the Windows driver waits this long after CHIP_HOT_RST
 #define DEVSTATUS_ERRORS        0x000F0000U
 #define CFG_EXT_CAP             0x100U
 #define EXT_CAP_AER             0x0001U
@@ -82,6 +83,8 @@
 #define CHIP_PRE_ARES_MHI_RESET BIT31
 #define CHIP_HOT_RST            0x01E402BCU
 #define CHIP_HOT_RST_VAL        0x10U
+#define CHIP_LTSSM              0x01E081B0U
+#define CHIP_LTSSM_VALUE        0x111U
 #define CHIP_INT_ALL_CLEAR      0x01E08228U
 #define CHIP_QFPROM_PWR_CTRL    0x01F8031CU
 #define CHIP_VDD4BLOW           0x4U
@@ -128,6 +131,26 @@ typedef struct {
   UINT32  Mask;                                  // without the status bits that are cleared by writing 1
 } CFG_SETTING;
 
+typedef struct {
+  UINT32  Offset;
+  UINT32  Value;
+  UINT32  Mask;
+} CHIP_SETTING;
+
+// Clock source and oscillator detection of the chip's PCIe PHY, as the Windows driver and Linux (ath11k) set them.
+// They survive the resets of the chip, only a power cycle brings the defaults back.
+STATIC CONST CHIP_SETTING  mDriverLink[] = {
+  { 0x01E0C0ACU, 0x10U, 0xFFFFFFFFU }, { 0x01E0C628U, 0x02U, 0xFFU }, { 0x01E0C62CU, 0x52U, 0xFFU },
+  { 0x01E0C634U, 0xFFU, 0xFFU }
+};
+
+// How much of the Windows driver's start-up comes before the download
+typedef enum {
+  StartUpNone,
+  StartUpReset,                                  // hot reset bit, 100 ms, MHI host reset: before the chip reset
+  StartUpResetAndLink                            // and mDriverLink
+} START_UP;
+
 // Header of the root port as munchpeek found it in Windows: command, bus numbers, I/O, memory, prefetchable window
 STATIC CONST CFG_SETTING  mWindowsPort[] = {
   { 0x04, 0x00000407U, 0x0000FFFFU }, { 0x18, 0x00010100U, 0xFFFFFFFFU }, { 0x1C, 0x000000F0U, 0x0000FFFFU },
@@ -136,12 +159,11 @@ STATIC CONST CFG_SETTING  mWindowsPort[] = {
 
 // Registers the Windows driver sets to 0 before it resets the chip, in its order
 STATIC CONST UINT16  mDriverClears[] = {
-  0x58, 0x60, 0x68, 0x70, 0x10, 0x5C, 0x58, 0x64, 0x60, 0x6C, 0x68, 0x84, 0x9C, 0x80, 0x98, 0x8C, 0xA4, 0x88, 0xA0
+  0x58, 0x60, 0x68, 0x70, 0x74, 0x10, 0x5C, 0x58, 0x64, 0x60, 0x6C, 0x68, 0x84, 0x9C, 0x80, 0x98, 0x8C, 0xA4, 0x88, 0xA0
 };
 STATIC CONST UINT16  mDriverClearsLast[] = { 0x360, 0x368, 0x394, 0x39C };
 
-STATIC LOAD_RESULT  mControl;                    // runs before the operating system starts: with our settings
-STATIC LOAD_RESULT  mResult;                     // and with those of Windows
+STATIC LOAD_RESULT  mResults[StartUpResetAndLink + 1];   // of the runs before the operating system starts
 STATIC UINT32       mTestBar;
 STATIC UINT32       mBar;
 STATIC UINT32       mPortBefore[ARRAY_SIZE (mWindowsPort)];
@@ -246,6 +268,51 @@ DriverClearDebug (
   ChipRead (CHIP_WARM_SW_ENTRY);
   ChipWrite (CHIP_DEBUG_2, 0);
   ChipRead (CHIP_RESET_CAUSE);
+}
+
+/** The chip registers the Windows driver sets when it starts. **/
+STATIC
+VOID
+LogDriverRegisters (
+  VOID
+  )
+{
+  Log (L"    ltssm %08x hot rst %08x pre ares %08x qfprom %08x\r\n", ChipRead (CHIP_LTSSM), ChipRead (CHIP_HOT_RST),
+       ChipRead (CHIP_PRE_ARES_TIMER), ChipRead (CHIP_QFPROM_PWR_CTRL));
+  Log (L"    link %08x %08x %08x %08x\r\n", ChipRead (mDriverLink[0].Offset), ChipRead (mDriverLink[1].Offset),
+       ChipRead (mDriverLink[2].Offset), ChipRead (mDriverLink[3].Offset));
+}
+
+/** The chip part of the Windows driver's MHIInit, in its order. **/
+STATIC
+VOID
+DriverStartUp (
+  IN START_UP  StartUp
+  )
+{
+  UINTN   I;
+  UINT32  Value;
+
+  if (StartUp == StartUpNone) {
+    return;
+  }
+  if (ChipRead (CHIP_LTSSM) != CHIP_LTSSM_VALUE) {
+    ChipWrite (CHIP_LTSSM, CHIP_LTSSM_VALUE);
+  }
+  ChipWrite (CHIP_HOT_RST, ChipRead (CHIP_HOT_RST) | CHIP_HOT_RST_VAL);
+  ChipRead (CHIP_HOT_RST);
+  MicroSecondDelay (DRIVER_HOT_RST_US);
+  ChipWrite (CHIP_QFPROM_PWR_CTRL, ChipRead (CHIP_QFPROM_PWR_CTRL) & ~CHIP_VDD4BLOW);
+  ChipWrite (CHIP_PRE_ARES_TIMER, ChipRead (CHIP_PRE_ARES_TIMER) | CHIP_PRE_ARES_MHI_RESET);
+  if (StartUp != StartUpResetAndLink) {
+    return;
+  }
+  for (I = 0; I < ARRAY_SIZE (mDriverLink); I++) {
+    Value = ChipRead (mDriverLink[I].Offset);
+    if ((Value & mDriverLink[I].Mask) != mDriverLink[I].Value) {
+      ChipWrite (mDriverLink[I].Offset, (Value & ~mDriverLink[I].Mask) | mDriverLink[I].Value);
+    }
+  }
 }
 
 /** What the Windows driver does right before a download: no check that the boot ROM is ready. **/
@@ -544,6 +611,7 @@ LOAD_RESULT
 RunOnce (
   IN CONST CHAR16  *Name,
   IN UINT32        Session,
+  IN START_UP      StartUp,
   IN UINT8         *Buffer,
   IN CONST UINT8   *Image
   )
@@ -562,6 +630,10 @@ RunOnce (
   PcieErrorsClear (mRpCfg);
   PcieErrorsClear (mEpCfg);
   SmmuFaultsClear ();
+  LogDriverRegisters ();
+  LogFlush ();
+  DriverStartUp (StartUp);
+  LogDriverRegisters ();
   LogFlush ();
   ChipResetLikeDriver ();
   Result = Download ((UINT64)(UINTN)Buffer, WINDOWS_LOAD_SIZE, Session);
@@ -730,10 +802,11 @@ WifiLoadSelfTest (
   }
   if (WifiLinkIsUp () && SmmuWifiPasses ()) {
     ChipOpen (FALSE);
-    mControl = RunOnce (L"our settings", 1, Buffer, Image);
+    mResults[StartUpNone] = RunOnce (L"control", 1, StartUpNone, Buffer, Image);
     ChipClose ();
     ChipOpen (TRUE);
-    mResult = RunOnce (L"settings of Windows", 2, Buffer, Image);
+    mResults[StartUpReset] = RunOnce (L"reset like the driver", 2, StartUpReset, Buffer, Image);
+    mResults[StartUpResetAndLink] = RunOnce (L"and its link registers", 3, StartUpResetAndLink, Buffer, Image);
     ChipClose ();
   }
   FreeImageAndBuffer (Image, Buffer);
@@ -755,7 +828,7 @@ HandoverTest (
   // Without power or the SMMU entry a download would freeze the phone.
   if (WifiLinkIsUp () && SmmuWifiPasses ()) {
     ChipOpen (TRUE);
-    RunOnce (L"during the handover", 3, mHandoverBuffer, mHandoverImage);
+    RunOnce (L"during the handover", 4, StartUpNone, mHandoverBuffer, mHandoverImage);
     ChipClose ();
   } else {
     Log (L"  NOT RUN\r\n");
@@ -803,8 +876,10 @@ WifiLoadSelfTestSummary (
   VOID
   )
 {
-  Log (L"self-test, our settings: %a, err %08x dbg1 %08x, %u ms\r\n", Verdict (&mControl), mControl.Error,
-       mControl.Debug1, mControl.Ms);
-  Log (L"self-test, settings of Windows: %a, err %08x dbg1 %08x, %u ms\r\n", Verdict (&mResult), mResult.Error,
-       mResult.Debug1, mResult.Ms);
+  UINTN  I;
+
+  for (I = 0; I < ARRAY_SIZE (mResults); I++) {
+    Log (L"self-test %u: %a, err %08x dbg1 %08x, %u ms\r\n", (UINT32)I + 1, Verdict (&mResults[I]),
+         mResults[I].Error, mResults[I].Debug1, mResults[I].Ms);
+  }
 }

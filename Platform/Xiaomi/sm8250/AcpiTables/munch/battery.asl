@@ -68,20 +68,22 @@ Device (ADP1)
         Return ((CRD (CH13, 0x10) & 0x10) == Zero)
     }
 
-    // One if the phone runs from its USB input, Zero if not or unknown.
+    // One if a charger is connected, Zero if not or unknown.  The cable power counts, not the
+    // power path: the charger needs a moment to start, and nothing would tell Windows afterwards.
     Method (ACIN, 0, Serialized)
     {
-        If (NOVB ())
+        Local0 = CRD (CH13, 0x10)               // as in NOVB
+        If ((Local0 == Ones) || ((Local0 & 0x10) == Zero))
         {
             Return (Zero)
         }
-        // POWER_PATH_STATUS (0x110B), bit 4: USB input in use, bit 0: input valid.
-        Local0 = CRD (CH11, 0x0B)
-        If ((Local0 != Ones) && ((Local0 & 0x11) == 0x11))
+        // DCDC_CMD_OTG (0x1140), bit 0: the phone itself supplies the 5 V, for a USB device.
+        Local0 = CRD (CH11, 0x40)
+        If ((Local0 == Ones) || (Local0 & One))
         {
-            Return (One)
+            Return (Zero)
         }
-        Return (Zero)
+        Return (One)
     }
 
     // One if the charger says it is charging the battery.
@@ -312,6 +314,9 @@ Device (BAT0)
         "Xiaomi"                                // 19 maker
     })
 
+    // Set by GED0 when the cable went in or out.
+    Name (PLUG, Zero)
+
     // Last voltage read, in mV.
     Name (BVLT, Zero)
 
@@ -354,6 +359,18 @@ Device (BAT0)
         BSTP [2] = 0xFFFFFFFF
         BSTP [3] = 0xFFFFFFFF
         If (RDY == Zero) { Return (BSTP) }
+
+        // Give a charger that was just connected up to 3 seconds to start.
+        If (PLUG)
+        {
+            PLUG = Zero
+            Local0 = 30
+            While ((Local0 > Zero) && \_SB.ADP1.ACIN () && !\_SB.ADP1.CHGG ())
+            {
+                Sleep (100)
+                Local0--
+            }
+        }
 
         BVLT = GRED (0x08)                      // mV
         Local1 = GRED (0x0C)                    // mA, signed, positive = charging

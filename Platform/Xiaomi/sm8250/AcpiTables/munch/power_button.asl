@@ -211,6 +211,10 @@ Device (GED0)
 
         Local0 = IRQA (UAPD)
         Local1 = IRQA (CAPD)
+        If (Local0)
+        {
+            \_SB.BAT0.PLUG = One
+        }
         If (Local0 | Local1)
         {
             Notify (\_SB.ADP1, 0x80)

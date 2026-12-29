@@ -30,11 +30,12 @@ Device (UR06)
     }
 }
 
-// The chip.  For now with an ID of its own, for munchbtprobe.sys, which only checks that the chip
-// answers.  Qualcomm's Bluetooth driver will need _HID "QCOM2571" and _SUB "MTP08250".
+// The chip.  Qualcomm's Bluetooth driver looks for exactly this _HID and _SUB; the driver on the phone
+// is patched for the QCA6390.  BT_EN is not listed: the firmware raises it and it stays high.
 Device (BTH0)
 {
-    Name (_HID, "MUBT0001")
+    Name (_HID, "QCOM2571")
+    Name (_SUB, "MTP08250")
     Name (_UID, Zero)
     Name (_DEP, Package () { \_SB.UR06 })
     Name (_S0W, Zero)

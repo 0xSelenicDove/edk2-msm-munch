@@ -1,20 +1,19 @@
 #!/bin/bash
 
 function _help(){
-	echo "Usage: build.sh --device DEV"
+	echo "Usage: build.sh --device munch"
 	echo
-	echo "Build edk2 for Qualcomm Snapdragon platforms."
+	echo "Build EDK2 for POCO F4 / Redmi K40S (munch)."
 	echo
 	echo "Options: "
-	echo "	--device DEV, -d DEV:    build for DEV."
-	echo "	--all, -a:               build all devices."
+	echo "	--device munch, -d munch: build for munch."
 	echo "	--chinese, -c:           use hub.nuaa.cf for submodule cloning."
 	echo "	--release MODE, -r MODE: Release mode for building, default is 'RELEASE', 'DEBUG' alternatively."
 	echo "	--toolchain TOOLCHAIN:   Set toolchain, default is 'CLANG38'."
 	echo "	--uart, -u:              compile with UART support, print debug messages to uart debug port."
 	echo " 	--skip-rootfs-gen:       skip generating SimpleInit rootfs to speed up building."
 	echo " 	--no-exception-disp:     do not display exception information in DEBUG builds."
-	echo "	--acpi, -A:              compile DSDT using MS asl with wine."
+	echo "	--acpi, -A:              compile the Munch DSDT using iasl."
 	echo "	--clean, -C:             clean workspace and output."
 	echo "	--distclean, -D:         clean up all files that are not in repo."
 	echo "	--outputdir, -O:         output folder."
@@ -23,92 +22,34 @@ function _help(){
 	echo "	--installer-zip, -z:     generate flashable installer zip."
 	echo "	--help, -h:              show this help."
 	echo
-	echo "MainPage: https://github.com/edk2-porting/edk2-msm"
+	echo "MainPage: https://github.com/0xSelenicDove/edk2-msm-munch"
 	exit "${1}"
 }
 
 function _error(){ echo "${@}" >&2;exit 1; }
 
-function _call_hook(){
-	local NAME="${1}"
-	shift
-	if declare -F "${NAME}" &>/dev/null
-	then eval "${NAME}" "${@}"||return 1
-	fi
-	return 0
-}
-
-function _load_platform_hooks(){
-	if [ -f "${ROOTDIR}/${1}" ]
-	then source "${ROOTDIR}/${1}"
-	fi
-}
-
 function _build(){
-	local DEVICE="${1}"
-	shift
 	source "${_EDK2}/edksetup.sh"
 	[ -d "${WORKSPACE}" ]||mkdir "${WORKSPACE}"
 	set -x
 	make -C "${_EDK2}/BaseTools"||exit "$?"
 
-	SPLIT_DSDT=false
-	EXT=""
-
-	if [ -f "configs/devices/${DEVICE}.conf" ]
-	then source "configs/devices/${DEVICE}.conf"
-	else _error "Device configuration not found"
-	fi
+	source configs/sm8250.conf
+	source configs/devices/munch.conf
 	typeset -l SOC_PLATFORM_L="$SOC_PLATFORM"
-	if [ -f "configs/${SOC_PLATFORM_L}.conf" ]
-	then source "configs/${SOC_PLATFORM_L}.conf"
-	else _error "SoC configuration not found"
-	fi
-	# for overriding config
-	source "configs/devices/${DEVICE}.conf"
-
-	if "${GEN_INSTALLER_ZIP}"
-	then
-		export ENABLE_LINUX_UTILS=1
-	fi
-
-	_load_platform_hooks Platform/platform.sh.inc
-	_load_platform_hooks Silicon/platform.sh.inc
-	_load_platform_hooks "Silicon/${SOC_VENDOR}/platform.sh.inc"
-	_load_platform_hooks "Platform/${VENDOR_NAME}/platform.sh.inc"
-	_load_platform_hooks "Silicon/${SOC_VENDOR}/${SOC_PLATFORM_L}/platform.sh.inc"
-	_load_platform_hooks "Platform/${VENDOR_NAME}/${SOC_PLATFORM_L}/platform.sh.inc"
-	_load_platform_hooks "Platform/${VENDOR_NAME}/${SOC_PLATFORM_L}/${PLATFORM_NAME}.sh.inc"
-	_load_platform_hooks "Platform/${VENDOR_NAME}/${SOC_PLATFORM_L}/${DEVICE}.sh.inc"
-
-	_call_hook platform_pre_acpi||return "$?"
+	source Silicon/platform.sh.inc
 
 	if "${GEN_ACPI}"
 	then
-		if "${SPLIT_DSDT}"
-		then
-			rm -rf "${WORKSPACE}/Build/${DEVICE}/ACPI"
-			mkdir -p "${WORKSPACE}/Build/${DEVICE}/ACPI"
-			pushd "${WORKSPACE}/Build/${DEVICE}/ACPI"
-			cp "${ROOTDIR}/Silicon/${SOC_VENDOR}/${SOC_PLATFORM_L}/AcpiTables"/* ./
-			if compgen -G "${ROOTDIR}/Platform/${VENDOR_NAME}/${SOC_PLATFORM_L}/AcpiTables/*.asl" > /dev/null; then
-				cp "${ROOTDIR}/Platform/${VENDOR_NAME}/${SOC_PLATFORM_L}/AcpiTables/"*.asl ./
-			fi
-			cp "${ROOTDIR}/Platform/${VENDOR_NAME}/${SOC_PLATFORM_L}/AcpiTables/${DEVICE}/"* ./
-			if [ "${USE_IASL}" == "true" ]
-			then iasl -ve Dsdt.asl ||_error "iasl failed"
-			else wine "${ROOTDIR}/tools/asl-x64.exe" Dsdt.asl ||_error "asl.exe failed"
-			fi
-			test -e DSDT.aml && cp DSDT.aml "${ROOTDIR}/Platform/${VENDOR_NAME}/${SOC_PLATFORM_L}/AcpiTables/${DEVICE}/DSDT.aml"
-			test -e DSDT.AML && cp DSDT.AML "${ROOTDIR}/Platform/${VENDOR_NAME}/${SOC_PLATFORM_L}/AcpiTables/${DEVICE}/DSDT.aml"
-			popd
-		else
-			_error "Building DSDT is unsupported for this device"
-		fi
+		local ACPI_DIR="${WORKSPACE}/Build/munch/ACPI"
+		local MUNCH_TABLES="${ROOTDIR}/Platform/Xiaomi/sm8250/AcpiTables/munch"
+		mkdir -p "${ACPI_DIR}"
+		iasl -ve -I "${MUNCH_TABLES}" -p "${ACPI_DIR}/DSDT" "${MUNCH_TABLES}/Dsdt.asl" || _error "iasl failed"
+		cp "${ACPI_DIR}/DSDT.aml" "${MUNCH_TABLES}/DSDT.aml"
 	fi
 
 	# based on the instructions from edk2-platform
-	rm -f "${OUTDIR}/boot-${DEVICE}${EXT}.img" "${OUTDIR}/uefi-${DEVICE}"*
+	rm -f "${OUTDIR}/boot-${DEVICE}.img" "${OUTDIR}/uefi-${DEVICE}"*
 
 	case "${MODE}" in
 		RELEASE) _MODE=RELEASE;;
@@ -121,7 +62,6 @@ function _build(){
 	make UEFI_BASE=${FD_BASE} UEFI_SIZE=${FD_SIZE}
 	popd
 
-	_call_hook platform_pre_build||return "$?"
 	mkdir -p "${ROOTDIR}/Common/edk2/Conf"
 	cp "${ROOTDIR}/tools/"{build_rule.txt,tools_def.txt} "${ROOTDIR}/Common/edk2/Conf/"
 	build \
@@ -138,9 +78,9 @@ function _build(){
 		-D FD_BASE="${FD_BASE}" -D FD_SIZE="${FD_SIZE}" \
 		-D ENABLE_LINUX_UTILS="${ENABLE_LINUX_UTILS}" \
 		||return "$?"
-	_call_hook platform_build_kernel||return "$?"
-	_call_hook platform_build_bootimg||return "$?"
-	echo "Build done: ${OUTDIR}/boot-${DEVICE}${EXT}.img"
+	platform_build_kernel||return "$?"
+	platform_build_bootimg||return "$?"
+	echo "Build done: ${OUTDIR}/boot-${DEVICE}.img"
 
 	if "${GEN_INSTALLER_ZIP}"
 	then
@@ -149,10 +89,10 @@ function _build(){
 		pushd "${ROOTDIR}/tools/Installer/"
 		./pack.sh
 		popd
-		mv "${ROOTDIR}/tools/Installer/installer.zip" "${OUTDIR}/uefi-installer-${DEVICE}${EXT}.zip"
+		mv "${ROOTDIR}/tools/Installer/installer.zip" "${OUTDIR}/uefi-installer-${DEVICE}.zip"
 		rm -f "${ROOTDIR}/tools/Installer/${DEVICE}_UEFI.fd"
 		rm -f "${ROOTDIR}/tools/Installer/BootShim.Dualboot.bin"
-		echo "Pack done: ${OUTDIR}/uefi-installer-${DEVICE}${EXT}.zip"
+		echo "Pack done: ${OUTDIR}/uefi-installer-${DEVICE}.zip"
 	fi
 	set +x
 }
@@ -173,20 +113,18 @@ CLEAN=false
 DISTCLEAN=false
 TOOLCHAIN=CLANG38
 export FIX_CLANG=0
-SOC_VENDOR=Qualcomm
 USE_UART=0
 NO_EXCEPTION_DISPLAY=0
-export ROOTDIR OUTDIR SOC_VENDOR
+export ROOTDIR OUTDIR
 export GEN_ACPI=false
 export GEN_ROOTFS=true
 export GEN_INSTALLER_ZIP=false
 export FASTBOOT=false
-OPTS="$(getopt -o t:d:hfabczACDO:r:u -l toolchain:,device:,help,fixclang,all,boot,chinese,acpi,skip-rootfs-gen,no-exception-disp,installer-zip,uart,clean,distclean,outputdir:,release: -n 'build.sh' -- "$@")"||exit 1
+OPTS="$(getopt -o t:d:hfbczACDO:r:u -l toolchain:,device:,help,fixclang,boot,chinese,acpi,skip-rootfs-gen,no-exception-disp,installer-zip,uart,clean,distclean,outputdir:,release: -n 'build.sh' -- "$@")"||exit 1
 eval set -- "${OPTS}"
 while true
 do	case "${1}" in
 		-d|--device) DEVICE="${2}";shift 2;;
-		-a|--all) DEVICE=all;shift;;
 		-b|--boot) FASTBOOT=true;shift;;
 		-c|--chinese) CHINESE=true;shift;;
 		-A|--acpi) GEN_ACPI=true;shift;;
@@ -208,6 +146,7 @@ done
 if "${DISTCLEAN}";then _distclean;exit "$?";fi
 if "${CLEAN}";then _clean;exit "$?";fi
 [ -z "${DEVICE}" ]&&_help 1
+[ "${DEVICE}" = munch ] || _error "Unsupported device: ${DEVICE}. Use --device munch."
 if ! [ -f Common/edk2/edksetup.sh ] && ! [ -f ../edk2/edksetup.sh ]
 then
 	set -e
@@ -283,7 +222,6 @@ done
 [ -n "${_EDK2}" ]||_error "EDK2 not found, please see README.md"
 [ -n "${_EDK2_PLATFORMS}" ]||_error "EDK2 Platforms not found, please see README.md"
 [ -n "${_SIMPLE_INIT}" ]||_error "SimpleInit not found, please see README.md"
-[ -f "configs/devices/${DEVICE}.conf" ]||_error "Device configuration not found"
 echo "EDK2 Path: ${_EDK2}"
 echo "EDK2_PLATFORMS Path: ${_EDK2_PLATFORMS}"
 export CROSS_COMPILE="${CROSS_COMPILE:-aarch64-linux-gnu-}"
@@ -312,21 +250,9 @@ then
 		"${_SIMPLE_INIT}/build"
 fi
 
-if [ "${DEVICE}" == "all" ]
-then
-	E=0
-	for i in configs/*.conf
-	do
-		DEV="$(basename "$i" .conf)"
-		echo "Building ${DEV}"
-		_build "${DEV}"||E="$?"
-	done
-	exit "${E}"
-else
-	_build "${DEVICE}"
-fi
+_build
 
 if "${FASTBOOT}"
 then
-    fastboot boot ${OUTDIR}/boot-${DEVICE}${EXT}.img
+    fastboot boot "${OUTDIR}/boot-${DEVICE}.img"
 fi

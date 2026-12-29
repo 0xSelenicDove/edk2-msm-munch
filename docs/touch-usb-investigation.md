@@ -19,9 +19,9 @@ USB needed fewer board-specific details. Getting the keyboard, mouse and Etherne
 
 ### USB plan
 1. Check out submodules (`git submodule update --init Platform/EFI_Binaries`) and confirm the SM8250 USB binaries exist.
-2. Add `Include("usb.asl")` to `Dsdt.asl`. The only `usb.asl` in the tree is `Platform/Google/msm8998/AcpiTables/usb.asl` (a different SoC); it must be rewritten for SM8250: DWC3 `USB30_PRIM` at `0x0A600000` (size `0x11B000`), its SPI interrupts, and host-only mode. Take addresses and IRQs from the DT / downstream `kona.dtsi` for sm8250.
+2. Add `Include("usb.asl")` to `Dsdt.asl`. The [`usb.asl` available at the time](https://github.com/0xSelenicDove/edk2-msm-munch/blob/c3be980c05d6b8db7b3a329369aeff95dd4b46b0/Platform/Google/msm8998/AcpiTables/usb.asl) was for MSM8998 and needed rewriting for SM8250: DWC3 `USB30_PRIM` at `0x0A600000` (size `0x11B000`), its SPI interrupts, and host-only mode. Take addresses and IRQs from the DT / downstream `kona.dtsi` for sm8250.
 3. Add the supporting nodes it depends on (`qcgpio.asl`, `pep.asl`, and the PMIC/SPMI bits for VBUS and Type-C role) or tell Windows the controller is already powered by UEFI.
-4. Build with `iasl`, regenerate `DSDT.aml` (`USE_IASL=true` in `configs/devices/munch.conf`), flash, and check Device Manager / `devmgmt` for an unknown or errored USB controller. Use a powered OTG hub and a keyboard.
+4. Regenerate `DSDT.aml` with `./build.sh --device munch --acpi`, flash, and check Device Manager / `devmgmt` for an unknown or errored USB controller. Use a powered OTG hub and a keyboard.
 5. If UEFI shows a USB keyboard in the boot menu but Windows does not, the problem is only ACPI; if neither works, check `UsbConfigDxe` / PMIC role switching (the closed `PmicDxe` is currently disabled in `Apriori.fdf.inc` and `dxe.fdf.inc`, which may leave the Type-C port without VBUS/role setup).
 
 ### Touch plan

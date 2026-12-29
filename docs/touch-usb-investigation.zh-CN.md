@@ -20,9 +20,9 @@ USB 所需的板级信息较少。先让键盘、鼠标和有线网卡工作，�
 ### USB 计划
 
 1. 检出子模块（`git submodule update --init Platform/EFI_Binaries`），确认 SM8250 的 USB 二进制文件存在。
-2. 在 `Dsdt.asl` 中加入 `Include("usb.asl")`。源码树里只有一份 `usb.asl`，即面向另一款 SoC 的 `Platform/Google/msm8998/AcpiTables/usb.asl`，需要为 SM8250 重写。描述 DWC3 `USB30_PRIM`（基址 `0x0A600000`，大小 `0x11B000`）、对应的 SPI 中断，并限定为主机模式。地址与 IRQ 以设备树或 SM8250 下游的 `kona.dtsi` 为准。
+2. 在 `Dsdt.asl` 中加入 `Include("usb.asl")`。当时只有面向 MSM8998 的 [`usb.asl`](https://github.com/0xSelenicDove/edk2-msm-munch/blob/c3be980c05d6b8db7b3a329369aeff95dd4b46b0/Platform/Google/msm8998/AcpiTables/usb.asl)，需要为 SM8250 重写。描述 DWC3 `USB30_PRIM`（基址 `0x0A600000`，大小 `0x11B000`）、对应的 SPI 中断，并限定为主机模式。地址与 IRQ 以设备树或 SM8250 下游的 `kona.dtsi` 为准。
 3. 补齐依赖的节点，包括 `qcgpio.asl`、`pep.asl`，以及 VBUS 和 Type-C 角色切换所需的 PMIC/SPMI 部分。另一种做法是告诉 Windows 控制器已由 UEFI 供电。
-4. 用 `iasl` 构建并重新生成 `DSDT.aml`（在 `configs/devices/munch.conf` 中设置 `USE_IASL=true`），刷入后用设备管理器（`devmgmt`）查看是否有无法识别或报错的 USB 控制器。用带电源的 OTG 集线器和键盘测试。
+4. 用 `./build.sh --device munch --acpi` 重新生成 `DSDT.aml`，刷入后用设备管理器（`devmgmt`）查看是否有无法识别或报错的 USB 控制器。用带电源的 OTG 集线器和键盘测试。
 5. 如果键盘只在 UEFI 启动菜单可用，问题在 ACPI。如果两边都不可用，检查 `UsbConfigDxe` 和 PMIC 的角色切换。当时闭源 `PmicDxe` 在 `Apriori.fdf.inc` 和 `dxe.fdf.inc` 中禁用，Type-C 端口可能因此没有配置 VBUS 或角色。
 
 ### 触摸屏计划

@@ -62,6 +62,8 @@ jobs:
       - name: Build UEFI Boot Image for Munch
         run: |
           ./build.sh --device munch --release RELEASE
+          mkdir -p artifacts
+          cp -v workspace/Build/munch/RELEASE_CLANG38/FV/SM8250_UEFI.fd artifacts/
 
       - name: Build Flashable Installer Zip for Munch
         run: |
@@ -69,9 +71,7 @@ jobs:
 
       - name: Prepare Artifacts Directory
         run: |
-          mkdir -p artifacts
-          cp -v Build/munch/RELEASE_CLANG38/FV/SM8250_UEFI.fd artifacts/SM8250_UEFI.fd 2>/dev/null || true
-          cp -v uefi-installer-*.zip artifacts/ 2>/dev/null || true
+          cp -v uefi-installer-munch.zip artifacts/
           ls -lh artifacts/
 
       - name: Upload Build Artifacts

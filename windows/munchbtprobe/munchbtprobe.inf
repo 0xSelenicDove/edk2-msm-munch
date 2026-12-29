@@ -1,0 +1,55 @@
+;
+; munchbtprobe.inf - Bluetooth chip test from Windows (diagnosis only) on Xiaomi munch (POCO F4)
+;
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = System
+ClassGuid   = {4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider    = %ManufacturerName%
+CatalogFile = munchbtprobe.cat
+DriverVer   = 12/29/2026,1.0.0.0
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+munchbtprobe.sys = 1,,
+
+[Manufacturer]
+%ManufacturerName% = Standard,NTarm64.10.0...16299
+
+[Standard.NTarm64.10.0...16299]
+%DeviceDesc% = MunchBtProbe_Device, ACPI\MUBT0001
+
+[MunchBtProbe_Device.NT]
+CopyFiles = MunchBtProbe_Files
+
+[MunchBtProbe_Files]
+munchbtprobe.sys
+
+[MunchBtProbe_Device.NT.Services]
+AddService = munchbtprobe, 0x00000002, MunchBtProbe_Service
+
+[MunchBtProbe_Service]
+DisplayName   = %ServiceDesc%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %13%\munchbtprobe.sys
+
+[MunchBtProbe_Device.NT.Wdf]
+KmdfService = munchbtprobe, MunchBtProbe_Wdf
+
+[MunchBtProbe_Wdf]
+KmdfLibraryVersion = 1.15
+
+[Strings]
+ManufacturerName = "munch"
+DiskName         = "munchbtprobe install disk"
+DeviceDesc       = "Bluetooth chip test (diagnosis)"
+ServiceDesc      = "munchbtprobe Bluetooth chip test"

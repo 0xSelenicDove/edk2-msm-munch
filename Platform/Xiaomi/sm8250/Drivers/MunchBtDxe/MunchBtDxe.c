@@ -1,8 +1,9 @@
 /** @file
-  Bluetooth chip-alive test for Xiaomi munch (SM8250): does the QCA6390 answer an HCI command?
+  Bluetooth bring-up for Xiaomi munch (SM8250): power the QCA6390's Bluetooth side, check that it
+  answers an HCI command, and leave it ready for Windows.
 
-  Nothing in Windows is involved.  This driver proves the hardware side before any Windows
-  work is started.  From the device tree (bt_qca6390,
+  Windows has no PEP on this phone, so munchuart.sys finds the clocks, pins and rails as this
+  driver leaves them (AcpiTables/munch/bluetooth.asl).  From the device tree (bt_qca6390,
   qupv3_se6_4uart):
     * chip      : Qualcomm QCA6390 Wi-Fi/Bluetooth combo, Bluetooth on a UART (H4 HCI)
     * UART      : QUP wrapper 0, serial engine 6 (0x998000), GPIO 16 CTS, 17 RTS, 18 TX,
@@ -22,13 +23,15 @@
        7.3728 MHz (19.2 MHz * 48 / 125) so that 115200 baud divides exactly
     2. initialise the serial engine as a UART and run an internal loopback self test.  The
        pins are not muxed yet, so nothing leaves the SoC; this checks clock, GENI firmware
-       and the FIFO paths on their own
+       and the FIFO paths on their own.  Repeat it the way munchuart.sys runs the engine later:
+       3 Mbaud from GPLL0 and one received byte per FIFO word
     3. mux the UART pins, hold BT_EN low, power the five rails, raise BT_EN
     4. HCI Reset (01 03 0c 00) and the Qualcomm "read patch version" vendor command
        (01 00 fc 01 19), first with hardware flow control, then with CTS ignored
 
-  BT_EN is driven low again at the end.  The rails are never switched off: all but l16 are
-  shared with Wi-Fi.  If a step fails, the driver logs why and stops.
+  If the chip answered, BT_EN stays high for Windows; if not, it is driven low again.  The rails
+  are never switched off: all but l16 are shared with Wi-Fi.  If a step fails, the driver logs
+  why and stops.
 **/
 
 #include <Uefi.h>
@@ -73,6 +76,20 @@
 #define SE_CLK_M              48U
 #define SE_CLK_N              125U
 #define SE_CLK_HZ             7372800U
+
+// 300 MHz (GPLL0 even output) * 4 / 25 = 48 MHz = 3000000 * 16: the rate Windows uses later
+#define FAST_BAUD             3000000U
+#define FAST_CLK_CFG          (RCG_CFG_DUAL_EDGE | (6U << 8) | 1U)
+#define FAST_CLK_M            4U
+#define FAST_CLK_N            25U
+#define FAST_CLK_HZ           48000000U
+
+#define GCC_GPLL0_MODE        0x00000U
+#define GCC_GPLL0_USER_CTL    0x0000CU
+#define GCC_PLL_VOTE_REG      0x52018U       // bit 0: this processor needs GPLL0
+#define GPLL0_RUNNING         (BIT31 | BIT30)  // locked, active
+#define GPLL0_EVEN_MASK       (0xF00U | BIT1)
+#define GPLL0_EVEN_ON         (0x100U | BIT1)  // even output enabled, divided by 2
 
 // ---------------------------------------------------------------- RPMh
 // Command DB (read only) and the APPS RSC, DRV2 (HLOS).  Same as MunchTouchDxe.
@@ -180,6 +197,8 @@
 #define GENI_STATUS_M_ACTIVE  BIT0
 #define GENI_STATUS_S_ACTIVE  BIT12
 
+#define CMD_CANCEL            BIT2
+#define RX_PACKING_ONE_BYTE   0x0FU          // one 8-bit vector, last of the FIFO word
 #define M_CMD_DONE            BIT0
 #define UART_PROTOCOL         2U
 #define UART_START_TX         1U
@@ -204,6 +223,7 @@
 // ---------------------------------------------------------------- state
 STATIC UINT32   mOversample = 16;
 STATIC UINT32   mHwVersion;
+STATIC UINT32   mRxBytesPerWord = 4;
 STATIC CHAR8    mLog[LOG_CAPACITY];
 STATIC UINTN    mLogLen;
 STATIC BOOLEAN  mLogFileStarted;
@@ -695,12 +715,14 @@ On:
 }
 
 /**
-  Program the SE6 root clock generator to 7.3728 MHz from the 19.2 MHz XO (M/N counter).
+  Program the SE6 root clock generator: source and mode in Cfg, M/N counter.
 **/
 STATIC
 BOOLEAN
 SetupSeClock (
-  VOID
+  IN UINT32  Cfg,
+  IN UINT32  M,
+  IN UINT32  N
   )
 {
   UINT32  Cmd;
@@ -717,10 +739,10 @@ SetupSeClock (
     MmioWrite32 (Cmd + RCG_DFSR, Dfs & ~(UINT32)RCG_DFS_EN);
   }
 
-  MmioWrite32 (Cmd + 0x08, SE_CLK_M);
-  MmioWrite32 (Cmd + 0x0C, (~(SE_CLK_N - SE_CLK_M)) & 0xFFFFU);
-  MmioWrite32 (Cmd + 0x10, (~SE_CLK_N) & 0xFFFFU);
-  MmioWrite32 (Cmd + 0x04, RCG_CFG_DUAL_EDGE);
+  MmioWrite32 (Cmd + 0x08, M);
+  MmioWrite32 (Cmd + 0x0C, (~(N - M)) & 0xFFFFU);
+  MmioWrite32 (Cmd + 0x10, (~N) & 0xFFFFU);
+  MmioWrite32 (Cmd + 0x04, Cfg);
   MmioWrite32 (Cmd, MmioRead32 (Cmd) | RCG_CMD_ROOT_EN);
   MmioWrite32 (Cmd, MmioRead32 (Cmd) | RCG_CMD_UPDATE);
 
@@ -946,13 +968,13 @@ UartDrain (
   }
 
   Last  = (Status >> 28) & 7U;
-  Total = 4 * (Words - 1);
-  Total += (((Status & BIT31) != 0) && (Last != 0)) ? Last : 4;
+  Total = mRxBytesPerWord * (Words - 1);
+  Total += (((Status & BIT31) != 0) && (Last != 0)) ? Last : mRxBytesPerWord;
 
   for (W = 0; W < Words; W++) {
     Word = SE_READ (GENI_RX_FIFO);
-    for (B = 0; B < 4; B++) {
-      if ((W * 4 + B < Total) && (Got < Max)) {
+    for (B = 0; B < mRxBytesPerWord; B++) {
+      if ((W * mRxBytesPerWord + B < Total) && (Got < Max)) {
         Buffer[Got++] = (UINT8)(Word >> (8 * B));
       }
     }
@@ -1047,6 +1069,66 @@ UartSelfTest (
     BtHex (L"rx", Rx, Got);
   }
   return Ok;
+}
+
+/** Stop the receiver, set the serial engine's divider, and start the receiver again. **/
+STATIC
+VOID
+UartRestart (
+  IN UINT32  Divider
+  )
+{
+  SE_WRITE (GENI_S_CMD_CTRL, CMD_CANCEL);
+  MicroSecondDelay (2000);
+  SE_WRITE (GENI_S_IRQ_CLEAR, 0xFFFFFFFFU);
+  UartFlush ();
+  SE_WRITE (GENI_SER_M_CLK_CFG, (Divider << 4) | BIT0);
+  SE_WRITE (GENI_SER_S_CLK_CFG, (Divider << 4) | BIT0);
+  SE_WRITE (GENI_S_CMD0, UART_START_READ << OPCODE_SHIFT);
+}
+
+/**
+  The loopback test again at 3 Mbaud, clocked by GPLL0, with one byte per receive FIFO word.
+  Skipped if GPLL0's even output is not running: a clock generator cannot leave a dead source.
+  Puts the 115200 baud set-up back.  Returns FALSE if the engine could not be brought back.
+**/
+STATIC
+BOOLEAN
+FastSelfTest (
+  VOID
+  )
+{
+  UINT32  Mode;
+  UINT32  User;
+
+  MmioOr32 (GCC_BASE + GCC_PLL_VOTE_REG, BIT0);
+  MicroSecondDelay (200);
+  Mode = MmioRead32 (GCC_BASE + GCC_GPLL0_MODE);
+  User = MmioRead32 (GCC_BASE + GCC_GPLL0_USER_CTL);
+  BtPrint (L"  fast test: gpll0 mode %08x user %08x\r\n", Mode, User);
+  if (((Mode & GPLL0_RUNNING) != GPLL0_RUNNING) || ((User & GPLL0_EVEN_MASK) != GPLL0_EVEN_ON)) {
+    BtPrint (L"  gpll0 even output is not running: fast test skipped\r\n");
+    return TRUE;
+  }
+  LogFlush ();
+
+  if (!SetupSeClock (FAST_CLK_CFG, FAST_CLK_M, FAST_CLK_N)) {
+    return FALSE;
+  }
+  SE_WRITE (GENI_RX_PACKING_CFG0, RX_PACKING_ONE_BYTE);
+  SE_WRITE (GENI_RX_PACKING_CFG1, 0);
+  mRxBytesPerWord = 1;
+  UartRestart (FAST_CLK_HZ / (FAST_BAUD * mOversample));
+  BtPrint (L"  %u baud, one byte per word:\r\n", FAST_BAUD);
+  UartSelfTest ();
+
+  mRxBytesPerWord = 4;
+  GeniPackingLsbFirst ();
+  if (!SetupSeClock (RCG_CFG_DUAL_EDGE, SE_CLK_M, SE_CLK_N)) {
+    return FALSE;
+  }
+  UartRestart (SE_CLK_HZ / (BT_BAUD * mOversample));
+  return TRUE;
 }
 
 // ---------------------------------------------------------------------------- HCI
@@ -1173,14 +1255,14 @@ ChipAlive (
 /** Power the chip's Bluetooth side and talk to it.  Stops at the first step that fails. **/
 STATIC
 VOID
-ChipAliveTest (
+BringUpBluetooth (
   VOID
   )
 {
   UINTN    I;
   BOOLEAN  Alive;
 
-  BtPrint (L"MunchBt: QCA6390 chip-alive test\r\n");
+  BtPrint (L"MunchBt: QCA6390 Bluetooth bring-up\r\n");
   BtPrint (L"  at entry: wlan_en %u bt_en %u sw_ctrl %u\r\n", PinInput (WLAN_EN_GPIO), PinInput (BT_EN_GPIO),
            PinInput (BT_SW_CTRL_GPIO));
   LogFlush ();
@@ -1189,7 +1271,7 @@ ChipAliveTest (
     return;
   }
   LogFlush ();
-  if (!SetupSeClock ()) {
+  if (!SetupSeClock (RCG_CFG_DUAL_EDGE, SE_CLK_M, SE_CLK_N)) {
     return;
   }
   LogFlush ();
@@ -1199,6 +1281,11 @@ ChipAliveTest (
   LogFlush ();
   if (!UartSelfTest ()) {
     BtPrint (L"  serial engine does not loop back: stopping before the pins are touched\r\n");
+    return;
+  }
+  LogFlush ();
+  if (!FastSelfTest ()) {
+    BtPrint (L"  serial engine clock lost: stopping before the pins are touched\r\n");
     return;
   }
   LogFlush ();
@@ -1253,9 +1340,11 @@ ChipAliveTest (
     BtPrint (L"MunchBt: RESULT no answer from the chip (sw_ctrl %u)\r\n", PinInput (BT_SW_CTRL_GPIO));
   }
 
-  // Leave Bluetooth off: nothing in Windows uses it yet, and Wi-Fi keeps the tested state.
-  PinOutput (BT_EN_GPIO, FALSE);
-  BtPrint (L"  BT_EN low again; wlan_en %u\r\n", PinInput (WLAN_EN_GPIO));
+  // munchuart.sys finds the chip powered.  A chip that does not answer is switched off again.
+  if (!Alive) {
+    PinOutput (BT_EN_GPIO, FALSE);
+  }
+  BtPrint (L"  left for Windows: bt_en %u wlan_en %u\r\n", PinInput (BT_EN_GPIO), PinInput (WLAN_EN_GPIO));
 }
 
 STATIC
@@ -1268,7 +1357,7 @@ MunchBtRun (
 {
   gBS->CloseEvent (Event);
 
-  ChipAliveTest ();
+  BringUpBluetooth ();
   LogFlush ();
   if (MUNCH_BT_VERBOSE) {
     MicroSecondDelay (MUNCH_BT_HOLD_US);
@@ -1276,7 +1365,7 @@ MunchBtRun (
 }
 
 /**
-  ReadyToBoot handlers run in no promised order.  Queue the test as a new event instead of running
+  ReadyToBoot handlers run in no promised order.  Queue the work as a new event instead of running
   it here: it is dispatched after the handlers already queued, MunchPcieDxe's among them.
 **/
 STATIC

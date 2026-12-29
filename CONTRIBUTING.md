@@ -15,8 +15,10 @@ Thanks for looking. This port only has one tested phone, so reports and small fi
 ## Releases
 * **Pre-release**, `munch-pre-<date>-<commit>` (for example `munch-pre-20261228-39c7b33`): made automatically when firmware code lands on `master`. Changes to docs, `.github/` or the Windows drivers alone do not make one.
 * **Release**, `munch-v<version>` (for example `munch-v1.0.0`): a pre-release that was tested on a phone, published by hand with the same files. woa-installer downloads the newest of these.
-  * Run `gh workflow run release-munch.yml -f prerelease=munch-pre-20261228-39c7b33 -f version=1.0.0`, or use *Release Munch UEFI* in the Actions tab.
-  * Version numbers: raise the last for fixes, the middle for new working hardware or features, the first when people must reinstall or change their setup.
+  * Run `gh workflow run release-munch.yml -f prerelease=munch-pre-20261228-39c7b33 -f change=fix`, or use *Release Munch UEFI* in the Actions tab. It works out the next version number from `change`:
+    * `fix`: bug fixes only, no feature change. Adds 0.0.1 (1.2.3 becomes 1.2.4).
+    * `feature`: any feature change. Adds 0.1.0 and resets the last number (1.2.3 becomes 1.3.0).
+    * `huge`: a huge change. Adds 1.0.0 and resets the other two (1.2.3 becomes 2.0.0).
 
 ## Where things live
 * `Platform/Xiaomi/sm8250/Drivers/Munch*Dxe` are the small firmware drivers (USB, touch, buttons, OTG, clock, Wi-Fi/PCIe).

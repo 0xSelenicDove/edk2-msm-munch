@@ -12,6 +12,12 @@ Thanks for looking. This port only has one tested phone, so reports and small fi
 * **Test with the A/B slot setup.** Android stays in slot A, UEFI goes in slot B, so a bad build can always be recovered: hold Power + Volume Down into fastboot and `fastboot set_active a`. See the README install section and `tools/munch-switch-os.sh`.
 * **Use the installer ZIP**, never the plain `boot-munch.img` (wrong boot header version).
 
+## Releases
+* **Pre-release**, `munch-pre-<date>-<commit>` (for example `munch-pre-20261228-39c7b33`): made automatically when firmware code lands on `master`. Changes to docs, `.github/` or the Windows drivers alone do not make one.
+* **Release**, `munch-v<version>` (for example `munch-v1.0.0`): a pre-release that was tested on a phone, published by hand with the same files. woa-installer downloads the newest of these.
+  * Run `gh workflow run release-munch.yml -f prerelease=munch-pre-20261228-39c7b33 -f version=1.0.0`, or use *Release Munch UEFI* in the Actions tab.
+  * Version numbers: raise the last for fixes, the middle for new working hardware or features, the first when people must reinstall or change their setup.
+
 ## Where things live
 * `Platform/Xiaomi/sm8250/Drivers/Munch*Dxe` are the small firmware drivers (USB, touch, buttons, OTG, clock, Wi-Fi/PCIe).
 * `Platform/Xiaomi/sm8250/AcpiTables` is the ACPI for Windows; `windows/munchfts` is the touch driver; `windows/munchpeek` and `windows/munchload` are only for diagnosing Wi-Fi; `tools/windows` has Windows-side helper scripts.

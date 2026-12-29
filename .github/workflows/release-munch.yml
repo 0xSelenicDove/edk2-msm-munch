@@ -1,0 +1,66 @@
+name: Release Munch UEFI
+
+# Turns a chosen pre-release into a normal release. The files are copied, not
+# rebuilt, so people get exactly the build that was tested on the phone.
+
+on:
+  workflow_dispatch:
+    inputs:
+      prerelease:
+        description: "Tag of the tested pre-release (for example munch-pre-20261228-39c7b33)"
+        required: true
+      version:
+        description: "Version to release it as (for example 1.0.0)"
+        required: true
+
+permissions:
+  contents: write
+
+concurrency: release-munch
+
+jobs:
+  release:
+    runs-on: ubuntu-22.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SOURCE_TAG: ${{ inputs.prerelease }}
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: Checkout history and tags
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Publish the release
+        shell: bash
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Version must look like 1.0.0"
+          [[ "$SOURCE_TAG" =~ ^munch-(pre|uefi)-[0-9a-f-]+$ ]] || fail "Not a munch build tag: $SOURCE_TAG"
+          tag="munch-v$VERSION"
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            fail "$tag already exists"
+          fi
+
+          commit="$(git rev-parse --verify "refs/tags/$SOURCE_TAG^{commit}")" || fail "No such tag: $SOURCE_TAG"
+          gh release download "$SOURCE_TAG" --dir artifacts
+          [ -f artifacts/uefi-installer-munch.zip ] || fail "$SOURCE_TAG has no uefi-installer-munch.zip"
+
+          previous="$(git tag --list 'munch-v*' --sort=-v:refname | head -n 1)"
+          {
+            echo "UEFI for the POCO F4 / Redmi K40S (\`munch\`). Flash \`uefi-installer-munch.zip\`."
+            echo
+            echo "- **Commit**: $commit"
+            echo "- **Promoted from**: \`$SOURCE_TAG\`"
+            if [ -n "$previous" ]; then
+              echo
+              echo "## Changes since $previous"
+              git log --no-merges --extended-regexp --grep='^(feat|fix|perf)(\(.*\))?!?:' \
+                --format='- %s (%h)' "$previous..$commit"
+            fi
+          } > notes.md
+
+          gh release create "$tag" artifacts/* --target "$commit" \
+            --title "Munch UEFI v$VERSION" --notes-file notes.md --latest

@@ -5,13 +5,23 @@ on:
     branches:
       - master
       - main
+    # Only firmware changes make a pre-release. Skipped: docs, repository
+    # settings, and the Windows drivers and scripts, which are not in the image.
     paths-ignore:
-      - 'README.md'
+      - '**.md'
+      - 'docs/**'
+      - 'LICENSE'
       - '.gitignore'
+      - '.github/**'
+      - 'windows/**'
+      - 'tools/windows/**'
   pull_request:
     branches:
       - master
       - main
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
   workflow_dispatch:
 
 permissions:
@@ -70,20 +80,31 @@ jobs:
           path: artifacts/*
           if-no-files-found: error
 
-      - name: Create GitHub Release
+      # Named after the commit, so building the same commit again updates the
+      # same pre-release. release-munch.yml turns a tested one into a release.
+      - name: Name the pre-release
+        id: name
+        if: github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main'
+        run: |
+          date="$(TZ=UTC git log -1 --date=format-local:%Y%m%d --format=%cd)"
+          echo "build=$date-$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub pre-release
         if: github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: munch-uefi-${{ github.sha }}
-          name: Munch UEFI Bootloader Build (${{ github.sha }})
+          tag_name: munch-pre-${{ steps.name.outputs.build }}
+          target_commitish: ${{ github.sha }}
+          name: Munch UEFI pre-release ${{ steps.name.outputs.build }}
           body: |
-            ## Munch (POCO F4 / Redmi K40S) UEFI Image
-            - **Commit**: `${{ github.sha }}`
-            - **Device**: Xiaomi POCO F4 / Redmi K40S (`munch`)
-            - **Platform**: Qualcomm Snapdragon 870 (`SM8250`)
+            Automatic build of the latest firmware code for the POCO F4 / Redmi K40S (`munch`).
+            It may not have been tested on a phone. For everyday use, take the release marked **Latest**.
+
+            - **Commit**: ${{ github.sha }}
           files: |
             artifacts/*
           draft: false
-          prerelease: false
+          prerelease: true
+          make_latest: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

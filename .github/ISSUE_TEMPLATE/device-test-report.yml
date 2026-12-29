@@ -13,7 +13,7 @@ body:
     id: build
     attributes:
       label: Firmware build
-      description: Release tag or commit (for example munch-uefi-1afbada)
+      description: Release tag or commit (for example munch-v1.0.0 or munch-pre-20261228-39c7b33)
     validations:
       required: true
   - type: input

@@ -5,7 +5,7 @@
 <div align="center">
 
 ![GitHub Workflow Status](https://img.shields.io/github/actions/workflow/status/0xSelenicDove/edk2-msm-munch/build-munch.yml?branch=master&label=Build%20UEFI)
-![GitHub Release](https://img.shields.io/github/v/release/0xSelenicDove/edk2-msm-munch?include_prereleases&label=Latest%20Release)
+![GitHub Release](https://img.shields.io/github/v/release/0xSelenicDove/edk2-msm-munch?label=Latest%20Release)
 ![License](https://img.shields.io/badge/License-BSD--2--Clause-blue.svg)
 
 **为小米 POCO F4 / Redmi K40S（代号 `munch`，高通骁龙 870 / SM8250-AC）打造的高性能 Tianocore EDK2 UEFI 环境和双系统引导程序。**
@@ -93,7 +93,7 @@
 
 1. 手机已解锁 Bootloader，已有 Magisk/root，Windows 11 ARM64 已安装在 `sda36`（NTFS），ESP 在 `sda35`。
 2. 先**备份** `boot_a`（`dd if=/dev/block/bootdevice/by-name/boot_a of=/sdcard/boot_a_stock.img`）。
-3. 从 [Releases](https://github.com/0xSelenicDove/edk2-msm-munch/releases) 下载 `uefi-installer-munch.zip` 并推送到手机。
+3. 从[最新正式版](https://github.com/0xSelenicDove/edk2-msm-munch/releases/latest) 下载 `uefi-installer-munch.zip` 并推送到手机。（标记为 *Pre-release* 的是最新代码的构建，可能未经测试。）
 4. 以 root 身份将 `boot_a` 复制到 `boot_b`，然后针对 B 槽运行安装器：
    ```bash
    dd if=/dev/block/bootdevice/by-name/boot_a of=/dev/block/bootdevice/by-name/boot_b bs=1M

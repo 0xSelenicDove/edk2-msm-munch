@@ -5,7 +5,7 @@
 <div align="center">
 
 ![GitHub Workflow Status](https://img.shields.io/github/actions/workflow/status/0xSelenicDove/edk2-msm-munch/build-munch.yml?branch=master&label=Build%20UEFI)
-![GitHub Release](https://img.shields.io/github/v/release/0xSelenicDove/edk2-msm-munch?include_prereleases&label=Latest%20Release)
+![GitHub Release](https://img.shields.io/github/v/release/0xSelenicDove/edk2-msm-munch?label=Latest%20Release)
 ![License](https://img.shields.io/badge/License-BSD--2--Clause-blue.svg)
 
 **A high-performance Tianocore EDK2 UEFI environment and dual-boot bootloader for the Xiaomi POCO F4 / Redmi K40S (Codename: `munch`), powered by the Qualcomm Snapdragon 870 (SM8250-AC).**
@@ -93,7 +93,7 @@ If the phone gets stuck: hold **Power + Volume Down** for 10–15 seconds to ent
 
 1. Phone has an unlocked bootloader, Magisk/root, and the Windows 11 ARM64 install on `sda36` (NTFS) + ESP on `sda35`.
 2. **Back up** `boot_a` first (`dd if=/dev/block/bootdevice/by-name/boot_a of=/sdcard/boot_a_stock.img`).
-3. Download `uefi-installer-munch.zip` from [Releases](https://github.com/0xSelenicDove/edk2-msm-munch/releases) and push it to the phone.
+3. Download `uefi-installer-munch.zip` from the [latest release](https://github.com/0xSelenicDove/edk2-msm-munch/releases/latest) and push it to the phone. (Builds marked *Pre-release* are the newest code and may be untested.)
 4. As root, copy `boot_a` into `boot_b`, then run the installer against slot B:
    ```bash
    dd if=/dev/block/bootdevice/by-name/boot_a of=/dev/block/bootdevice/by-name/boot_b bs=1M

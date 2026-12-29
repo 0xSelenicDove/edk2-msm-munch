@@ -187,6 +187,7 @@
 #define OPCODE_SHIFT          27
 
 #define UART_CTS_MASK         BIT1           // tx_trans_cfg: 1 = ignore the CTS pin
+#define UART_LOOPBACK_SETTLE_US  5000U         // longer than the receiver's stale time (160 bits, 1.4 ms)
 #define UART_LOOPBACK_ALL     (BIT0 | BIT1)  // RX_TX_SORTED | CTS_RTS_SORTED
 
 #define SE_READ(Off)          MmioRead32 (SE6_BASE + (Off))
@@ -1010,6 +1011,11 @@ UartFlush (
 /**
   Internal loopback: the serial engine feeds its own TX back to RX (CTS follows RTS).
   Nothing leaves the SoC.  Proves clock, GENI firmware and both FIFO paths.
+
+  The receiver is already running when the loopback is switched on, and can take the change on
+  its (still unconnected) input for a byte: the first run on the phone read 00 and then the whole
+  pattern.  So let the line settle, and accept stray bytes in front of the pattern, never in or
+  after it.
 **/
 STATIC
 BOOLEAN
@@ -1020,19 +1026,24 @@ UartSelfTest (
   STATIC CONST UINT8  Pattern[] = { 0xA5, 0x5A, 0x12, 0x34, 0xFF, 0x00, 0x81 };
   UINT8               Rx[16];
   UINTN               Got;
+  UINTN               Stray;
   EFI_STATUS          Status;
   BOOLEAN             Ok;
 
   SE_WRITE (UART_LOOPBACK_CFG, UART_LOOPBACK_ALL);
+  MicroSecondDelay (UART_LOOPBACK_SETTLE_US);
   UartFlush ();
   Status = UartSend (Pattern, sizeof (Pattern));
   Got    = UartReceive (Rx, sizeof (Rx), 100, 5);
   SE_WRITE (UART_LOOPBACK_CFG, 0);
   UartFlush ();
 
-  Ok = !EFI_ERROR (Status) && (Got == sizeof (Pattern)) && (CompareMem (Rx, Pattern, Got) == 0);
-  BtPrint (L"  loopback: tx %r, rx %u bytes -> %s\r\n", Status, (UINT32)Got, Ok ? L"OK" : L"FAILED");
-  if (!Ok && (Got != 0)) {
+  Stray = (Got > sizeof (Pattern)) ? Got - sizeof (Pattern) : 0;
+  Ok    = !EFI_ERROR (Status) && (Got >= sizeof (Pattern)) &&
+          (CompareMem (Rx + Stray, Pattern, sizeof (Pattern)) == 0);
+  BtPrint (L"  loopback: tx %r, rx %u bytes (%u stray) -> %s\r\n", Status, (UINT32)Got,
+           (UINT32)Stray, Ok ? L"OK" : L"FAILED");
+  if ((!Ok || (Stray != 0)) && (Got != 0)) {
     BtHex (L"rx", Rx, Got);
   }
   return Ok;

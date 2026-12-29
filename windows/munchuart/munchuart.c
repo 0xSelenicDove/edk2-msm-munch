@@ -74,9 +74,12 @@ typedef struct {
     SERCX2PIORECEIVE  PioReceive;
     SERCX2PIOTRANSMIT PioTransmit;
     GENI_UART         Uart;
+    LONG              PreprocessedRequests;      // device control requests seen before SerCx2, interlocked
 
     // Everything below is protected by the interrupt lock.
     BOOLEAN           Running;              // registers mapped, engine initialised
+    BOOLEAN           CtsAtStart;
+    ULONG             Starts;
     UART_CLOCK_PLAN   Clock;
     UART_FLOW         Flow;
     SERIAL_HANDFLOW   Handflow;
@@ -105,7 +108,8 @@ EVT_WDF_DRIVER_DEVICE_ADD EvtDeviceAdd;
 EVT_WDF_DEVICE_PREPARE_HARDWARE EvtPrepareHardware;
 EVT_WDF_DEVICE_RELEASE_HARDWARE EvtReleaseHardware;
 EVT_WDF_DEVICE_D0_ENTRY EvtD0Entry;
-EVT_WDF_DEVICE_D0_EXIT EvtD0Exit;
+EVT_WDF_DEVICE_D0_ENTRY_POST_INTERRUPTS_ENABLED EvtD0EntryPostInterruptsEnabled;
+EVT_WDF_DEVICE_D0_EXIT_PRE_INTERRUPTS_DISABLED EvtD0ExitPreInterruptsDisabled;
 EVT_WDFDEVICE_WDM_IRP_PREPROCESS EvtPreprocessDeviceControl;
 EVT_WDF_INTERRUPT_ISR EvtInterruptIsr;
 EVT_WDF_INTERRUPT_DPC EvtInterruptDpc;
@@ -130,7 +134,8 @@ EVT_SERCX2_PIO_TRANSMIT_PURGE_FIFO EvtTransmitPurge;
 
 // ---------------------------------------------------------------- port state (interrupt lock held)
 
-// Take what the FIFO holds.  If the ring is full, leave the rest there and stop asking.
+// Take what the FIFO holds.  If the ring is full, leave the rest there and stop asking.  The DPC
+// wakes a waiting read, also when this was not called by the interrupt handler.
 static void ReceiveLocked(PDEVICE_CONTEXT C)
 {
     ULONG   Got = GeniDrainReceive(&C->Uart, &C->Ring);
@@ -139,6 +144,7 @@ static void ReceiveLocked(PDEVICE_CONTEXT C)
     C->Counters.ReceivedBytes += Got;
     if (Got != 0) {
         C->PendingEvents |= RECEIVE_WAIT_EVENTS;
+        (void)WdfInterruptQueueDpcForIsr(C->Interrupt);
     }
     if (Full != C->ReceivePaused) {
         C->ReceivePaused = Full;
@@ -163,6 +169,7 @@ static BOOLEAN ProgramClockLocked(PDEVICE_CONTEXT C, const UART_CLOCK_PLAN *Plan
     return Ok;
 }
 
+// No "done" interrupt follows a cancel, so the DPC is queued here for whoever waits for the end.
 static ULONG CancelTransmitLocked(PDEVICE_CONTEXT C)
 {
     ULONG Left = 0;
@@ -170,6 +177,7 @@ static ULONG CancelTransmitLocked(PDEVICE_CONTEXT C)
     if (C->Running && C->TransmitActive) {
         Left = GeniCancelTransmit(&C->Uart);
         C->TransmitActive = FALSE;
+        (void)WdfInterruptQueueDpcForIsr(C->Interrupt);
     }
     return Left;
 }
@@ -300,6 +308,8 @@ VOID EvtInterruptDpc(WDFINTERRUPT Interrupt, WDFOBJECT AssociatedObject)
     C->PendingEvents = 0;
     WdfInterruptReleaseLock(Interrupt);
 
+    // A new wait mask may be set on another processor right here.  Its waiter could then see an
+    // event of the old mask: one early wake-up, which the Bluetooth driver answers with a read.
     if (Events != 0) {
         SerCx2CompleteWait(C->Device, Events);
     }
@@ -494,13 +504,15 @@ VOID EvtSetWaitMask(WDFDEVICE Device, WDFREQUEST Request, ULONG WaitMask)
 NTSTATUS EvtFileOpen(WDFDEVICE Device)
 {
     PDEVICE_CONTEXT C = GetContext(Device);
+    ULONG           Preprocessed = (ULONG)C->PreprocessedRequests;
 
     WdfInterruptAcquireLock(C->Interrupt);
     RtlZeroMemory(&C->Counters, sizeof(C->Counters));
     C->Errors = 0;
     C->WaitMask = 0;
     WdfInterruptReleaseLock(C->Interrupt);
-    LogF("port opened");
+    LogF("port opened: start %lu, chip %s at start, device control handler called %lu times", C->Starts,
+         C->CtsAtStart ? "ready (cts)" : "not ready (cts)", Preprocessed);
     return STATUS_SUCCESS;
 }
 
@@ -513,7 +525,8 @@ VOID EvtFileClose(WDFDEVICE Device)
     N = C->Counters;
     C->WaitMask = 0;
     WdfInterruptReleaseLock(C->Interrupt);
-    LogF("port closed: %lu interrupts, %lu received, %lu sent, %lu overruns, %lu line errors, %lu breaks, %lu times full",
+    LogF("port closed: %ld device control requests seen first", C->PreprocessedRequests);
+    LogF("  %lu interrupts, %lu received, %lu sent, %lu overruns, %lu line errors, %lu breaks, %lu times full",
          N.Interrupts, N.ReceivedBytes, N.SentBytes, N.Overruns, N.LineErrors, N.Breaks, N.RingFull);
 }
 
@@ -756,6 +769,8 @@ NTSTATUS EvtPreprocessDeviceControl(WDFDEVICE Device, PIRP Irp)
 {
     ULONG Code = IoGetCurrentIrpStackLocation(Irp)->Parameters.DeviceIoControl.IoControlCode;
 
+    InterlockedIncrement(&GetContext(Device)->PreprocessedRequests);
+
     if (Code == IOCTL_QCOM_UART_PRIVATE || Code == IOCTL_QCOM_UART_CLOCKS_ON || Code == IOCTL_QCOM_UART_CLOCKS_OFF) {
         Irp->IoStatus.Status = STATUS_SUCCESS;
         Irp->IoStatus.Information = 0;
@@ -817,42 +832,52 @@ NTSTATUS EvtReleaseHardware(WDFDEVICE Device, WDFCMRESLIST Translated)
     return STATUS_SUCCESS;
 }
 
-// Interrupts are enabled after this, by EvtInterruptEnable.
+// The interrupt is not connected yet, so there is nothing to lock against.  No file is written here
+// or in the exit callback on success: around sleep and shutdown the disk may not answer.
 NTSTATUS EvtD0Entry(WDFDEVICE Device, WDF_POWER_DEVICE_STATE PreviousState)
 {
     PDEVICE_CONTEXT C = GetContext(Device);
-    BOOLEAN         Ok;
-    BOOLEAN         Cts;
+    NTSTATUS        Status = GeniCheckEngine(&C->Uart);     // the firmware may have run again
 
     UNREFERENCED_PARAMETER(PreviousState);
-    WdfInterruptAcquireLock(C->Interrupt);
+    if (!NT_SUCCESS(Status)) {
+        LogF("start: engine not usable %08x", Status);
+        return Status;
+    }
     GeniInitialize(&C->Uart);
     GeniDiscardReceive(&C->Uart);
     RingReset(&C->Ring);
     C->ReceivePaused = FALSE;
     C->TransmitActive = FALSE;
     GeniSetFlow(&C->Uart, &C->Flow);
-    Ok = GeniSetClock(&C->Uart, &C->Clock);
-    if (Ok) {
-        GeniStartReceive(&C->Uart);
-        C->Running = TRUE;
+    if (!GeniSetClock(&C->Uart, &C->Clock)) {
+        LogF("start: the clock generator did not take %u baud", C->Clock.ActualBaud);
+        return STATUS_IO_DEVICE_ERROR;
     }
-    Cts = GeniCtsAsserted(&C->Uart);
-    WdfInterruptReleaseLock(C->Interrupt);
-
-    LogF("start: clock %s, %u baud, chip %s", Ok ? "ok" : "FAILED", C->Clock.ActualBaud,
-         Cts ? "ready (cts)" : "not ready (cts)");
-    return Ok ? STATUS_SUCCESS : STATUS_IO_DEVICE_ERROR;
+    GeniStartReceive(&C->Uart);
+    C->CtsAtStart = GeniCtsAsserted(&C->Uart);
+    C->Starts++;
+    C->Running = TRUE;
+    return STATUS_SUCCESS;
 }
 
-NTSTATUS EvtD0Exit(WDFDEVICE Device, WDF_POWER_DEVICE_STATE TargetState)
+// Wakes a transfer that was cut off by the last exit.
+NTSTATUS EvtD0EntryPostInterruptsEnabled(WDFDEVICE Device, WDF_POWER_DEVICE_STATE PreviousState)
+{
+    UNREFERENCED_PARAMETER(PreviousState);
+    (void)WdfInterruptQueueDpcForIsr(GetContext(Device)->Interrupt);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS EvtD0ExitPreInterruptsDisabled(WDFDEVICE Device, WDF_POWER_DEVICE_STATE TargetState)
 {
     PDEVICE_CONTEXT C = GetContext(Device);
 
-    LogF("stop: target state %d", TargetState);
+    UNREFERENCED_PARAMETER(TargetState);
     WdfInterruptAcquireLock(C->Interrupt);
     (void)CancelTransmitLocked(C);
     GeniStopReceive(&C->Uart);
+    GeniDisableInterrupts(&C->Uart);
     C->Running = FALSE;
     WdfInterruptReleaseLock(C->Interrupt);
     return STATUS_SUCCESS;
@@ -920,7 +945,8 @@ NTSTATUS EvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT Init)
     Power.EvtDevicePrepareHardware = EvtPrepareHardware;
     Power.EvtDeviceReleaseHardware = EvtReleaseHardware;
     Power.EvtDeviceD0Entry = EvtD0Entry;
-    Power.EvtDeviceD0Exit = EvtD0Exit;
+    Power.EvtDeviceD0EntryPostInterruptsEnabled = EvtD0EntryPostInterruptsEnabled;
+    Power.EvtDeviceD0ExitPreInterruptsDisabled = EvtD0ExitPreInterruptsDisabled;
     WdfDeviceInitSetPnpPowerEventCallbacks(Init, &Power);
 
     Status = WdfDeviceInitAssignWdmIrpPreprocessCallback(Init, EvtPreprocessDeviceControl, IRP_MJ_DEVICE_CONTROL,

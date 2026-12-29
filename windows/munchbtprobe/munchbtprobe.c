@@ -202,7 +202,7 @@ VOID EvtProbe(WDFWORKITEM WorkItem)
     WDFDEVICE                 Device = WdfWorkItemGetParentObject(WorkItem);
     PDEVICE_CONTEXT           C = GetContext(Device);
     WDF_IO_TARGET_OPEN_PARAMS Open;
-    WDFIOTARGET               Port;
+    WDFIOTARGET               Port = NULL;
     NTSTATUS                  Status;
     DECLARE_UNICODE_STRING_SIZE(Path, RESOURCE_HUB_PATH_SIZE);
 

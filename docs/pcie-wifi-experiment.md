@@ -1,15 +1,12 @@
 # PCIe / Wi-Fi bring-up experiment (MunchPcieDxe)
 
-Goal of step 1: prove that our firmware can power the QCA6390 Wi-Fi/BT chip, train PCIe root
-complex 0 and read the endpoint's ID (expect `17CB:1101`), with no Windows involved.
-Background and register sources: `.dl/notes/wifi.md` (local, git-excluded).
+**English** | [简体中文](pcie-wifi-experiment.zh-CN.md)
 
-**Status: step 1 done on the phone (2026-11-19, CI `bc56775`): the link trains and the endpoint answers 17CB:1101.**
+The first test ran entirely in firmware. It powered the QCA6390 Wi-Fi/Bluetooth chip, trained the link on PCIe root complex 0 and read endpoint ID `17CB:1101` on the phone (2026-11-19, CI `bc56775`). Register sources are in the local, git-excluded file `.dl/notes/wifi.md`.
 
 ## What the driver does (`Platform/Xiaomi/sm8250/Drivers/MunchPcieDxe`)
 
-Runs at ReadyToBoot (like the touch driver), prints on the boot screen, writes the same log to
-`\munch-pcie.log` on the ESP after every step, then holds the screen 20 s.
+This test build ran at ReadyToBoot, like the touch driver. After each step it displayed the result and wrote it to `\munch-pcie.log` on the ESP. It held the boot screen for 20 s.
 
 1. Maps `0x01C00000+0x10000` (PARF/PHY) and `0x60000000+64 MB` (DBI, iATU, config/MEM windows)
    through the GCD (the munch memory map is not touched).
@@ -24,9 +21,7 @@ Runs at ReadyToBoot (like the touch driver), prints on the boot screen, writes t
 7. iATU region 0 (CFG0 -> `0x60100000`, target 01:00.0) and region 1 (MEM `0x60300000`..`0x63FFFFFF`),
    read config space of 01:00.0.
 
-`BT_EN` (GPIO 21) is not touched; `MunchBtDxe` (other session) owns it. Both drivers vote the same
-rails with the same voltages. If you build both, expect interleaved output: test them one at a time
-the first time.
+`MunchBtDxe` owns `BT_EN` (GPIO 21). Both drivers request the same voltages on the same rails. Test the drivers one at a time on the first run so their output stays readable.
 
 ## Reading the result
 
@@ -48,8 +43,7 @@ the first time.
 
 ## Not done yet
 
-ACPI (MCFG, `PCI0` node without `_DEP`, MADT MSI frame check), IO window, ASPM policy, Windows
-driver install, and moving the code out of the test-style "hold the screen 20 s" behaviour.
+At that point, the ACPI work (MCFG, a `PCI0` node without `_DEP`, and the MADT MSI frame check), I/O window, ASPM policy and Windows driver installation were still open. The debug build still paused for 20 s at boot.
 
 ## Result (run 2, commit bc56775, saved log `.dl/pcie-ci2/run2.log`)
 
@@ -64,7 +58,7 @@ driver install, and moving the code out of the test-style "hold the screen 20 s"
   other), rev 01, BAR0 = 64-bit memory (unassigned, Windows/ACPI will place it in `0x60300000..0x63FFFFFF`).
 * cmd-db has 135 entries; the full list is in the log file (BCM names CN0/SN6/SN9/SN12 and the VRM names
   used all exist). `qphy.lvl`, `cx.lvl` etc. exist as ARC resources but were not needed.
-* Windows booted normally afterwards (the driver leaves the chip powered and the link up).
+* The firmware left the chip powered and the link up. Windows booted normally.
 
 ## Next
 
@@ -383,22 +377,16 @@ own downloads used buffers below 4 GB. The firmware now switches the bank to 64-
 * Test 7, after switching the chip off and on, 64-bit bank: should load.
 * Both load: addresses above 4 GB are not the problem. Both fail: the 64-bit setting is not enough.
 
-**Result (6cfcf29): Wi-Fi works in Windows.** With the 64-bit bank the Qualcomm driver (1.0.1700) starts, lists
-networks, survives a restart of the adapter and of the phone, and connects (5 GHz, 802.11ax, WPA2-Enterprise, link
-573/573, web pages load). Tests 6 and 7 did not run, because UEFI has no free memory above 4 GB. The bank setting is the
-only functional change since the failing version, so the cause is very likely but not directly shown.
+**Result (6cfcf29).** With the 64-bit bank, Qualcomm driver 1.0.1700 started, listed networks and connected at 5 GHz using 802.11ax and WPA2-Enterprise. The link showed 573/573, web pages loaded, and Wi-Fi still worked after restarting both the adapter and the phone. UEFI had no free memory above 4 GB, so tests 6 and 7 could not run. The bank setting was the only functional change from the failing version. That makes address width the likely cause, though the direct comparison is still missing.
 
 Still open:
 
 * By default the driver uses its generic board file (`bdwlan.elf`, board ID 0xFF) and a generic MAC address. Android loads
   `qca6390/bd_l11r.elf` on this phone. Saved as `System32\drivers\bdwlan.eff`, the driver loads that file instead (seen
-  in its trace), and the registry value `MacAddress` sets the phone's own address. The README has the steps.
+  in its trace), and the registry value `MacAddress` sets the phone's own address. The [hardware notes](windows-hardware-notes.md#wifi) have the setup steps.
 * The bank has no translation, so the chip can reach all of the phone's memory. Fine for testing; revisit for a release.
-* Not tested: throughput, long use, sleep, Wi-Fi together with Bluetooth.
+* At this stage, throughput, sustained use, sleep, and Wi-Fi alongside Bluetooth had yet to be tested. A later test confirmed that Wi-Fi reconnects after a long sleep. See the [current hardware notes](windows-hardware-notes.md#wifi).
 
 ## Normal firmware
 
-`MUNCH_PCIE_LOAD_TEST` is now FALSE: no test downloads, no text on the screen, no 8 second pause. The log file on the ESP
-is still written. The chip is kept off for 100 ms first, because after a restart it still runs its old firmware. The USB,
-OTG, clock and touch drivers no longer print their status either (`MUNCH_QUIET_BOOT`). The boot menu hint and the
-messages about real problems in the touch driver and the boot manager stay.
+With `MUNCH_PCIE_LOAD_TEST` set to FALSE, normal boots skip the test downloads, screen output and 8-second pause. Firmware still writes the log to the ESP and keeps the chip off for 100 ms before powering it up, since the chip can still be running its previous firmware after a restart. `MUNCH_QUIET_BOOT` hides USB, OTG, clock and touch status messages. The boot menu hint and touch-driver and boot-manager errors still appear.

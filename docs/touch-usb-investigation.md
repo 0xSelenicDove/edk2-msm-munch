@@ -1,19 +1,21 @@
 # Touch and USB bring-up investigation (munch)
 
+**English** | [简体中文](touch-usb-investigation.zh-CN.md)
+
 ## Findings
 
-1. **`munch` is a copy of `alioth` (Poco F3).**
+1. **The original `munch` tables came from `alioth` (Poco F3).**
    - `Platform/Xiaomi/sm8250/FdtBlob_compat/munch.dtb` has the same md5 as `alioth.dtb`; its model string is `xiaomi alioth`.
    - `AcpiTables/munch/DSDT.aml` has the same md5 as `alioth/DSDT.aml`.
-   - Touch IC, GPIO/I2C assignment and USB-C/PD wiring are board-specific, so none of that data can be trusted for munch.
-2. **The DSDT is almost empty.** `dsdt_common.asl` includes only `ufs.asl` and `Pep_lpi.asl`. Commented out: `usb.asl`, `buses.asl` (QUP I2C/SPI), `qcgpio.asl` (TLMM), `spmi.asl`, `pmic_*`, `pep.asl`, `graphics.asl`, `cust_touch.asl`, `cust_arraybutton.asl`, `wcnss_bt.asl`. Windows only loads drivers for devices the DSDT declares, so **no USB controller and no touch device exist for Windows**. This is the root cause for both symptoms.
+   - The touch IC, GPIO and I2C assignments, and USB-C/PD wiring had to be checked on a real munch.
+2. **The original DSDT exposed very little hardware.** `dsdt_common.asl` includes only `ufs.asl` and `Pep_lpi.asl`. Commented out: `usb.asl`, `buses.asl` (QUP I2C/SPI), `qcgpio.asl` (TLMM), `spmi.asl`, `pmic_*`, `pep.asl`, `graphics.asl`, `cust_touch.asl`, `cust_arraybutton.asl`, `wcnss_bt.asl`. With those nodes disabled, Windows saw neither the USB controller nor the touchscreen.
 3. **UEFI side already has a USB host stack in the image** (`XhciPciEmulation`, `XhciDxe`, `UsbConfigDxe`, `UsbPwrCtrlDxe`, `UsbfnDwc3Dxe`, plus `UsbBusDxe`/`UsbKbDxe`/`UsbMouseDxe`). These binaries come from the `Platform/EFI_Binaries` submodule, which is not checked out in this working tree, so I could not inspect them. UEFI-level USB keyboard may or may not work; test it separately from Windows.
 4. The memory map (`PlatformMemoryMapLib.c`) already maps `USB30_PRIM` (0x0A600000) and `USB30_SEC` (0x0A800000), plus QUPV3 GSI and TLMM regions, so those MMIO ranges are reachable.
 5. No `ButtonsDxe` is wired into `munch.fdf.inc` (alioth has one), so volume-key behaviour is unverified.
 
 ## Recommendation: do USB first
 
-USB is the better first target: it needs fewer board-specific facts and it unlocks a USB keyboard/mouse (and a USB Ethernet dongle), which makes the device usable and makes every later step easier to debug. Touch needs the exact touch IC, I2C/SPI bus, IRQ/reset GPIOs, regulators and firmware, plus a Windows driver that supports that IC.
+USB needed fewer board-specific details. Getting the keyboard, mouse and Ethernet dongle working first would give us a way to debug Windows on the phone. Touch needs the exact touch IC, I2C/SPI bus, IRQ/reset GPIOs, regulators and firmware, plus a Windows driver that supports that IC.
 
 ### USB plan
 1. Check out submodules (`git submodule update --init Platform/EFI_Binaries`) and confirm the SM8250 USB binaries exist.
@@ -28,12 +30,12 @@ USB is the better first target: it needs fewer board-specific facts and it unloc
 3. Make sure a Windows driver exists for that IC (stock Goodix/FocalTech/Novatek drivers are not generally available for ARM64 Windows).
 
 ## Open decisions for you
-- Do you have a dump of the stock munch DTB (or access to the phone to pull it)? That unblocks correct USB/touch/GPIO data and also fixes the copied `munch.dtb`.
-- Is the serial/UART or a USB-less debugging method available? Without it, ACPI trial and error needs a full flash cycle each time.
+- At this point we still needed a stock munch DTB to check the USB, touch and GPIO wiring and replace the copied `munch.dtb`.
+- A serial/UART connection or another way to debug without USB was still an open question. Each ACPI change otherwise meant another flash.
 
 ## USB investigation results (binary analysis of `edk2-msm-binary` @ d097b8a)
 
-Method: decoded the `.depex` files and `strings` of the SM8250 USB binaries. No device testing was done, so items marked *hypothesis* are unconfirmed.
+These notes come from the SM8250 USB binaries' `.depex` files and `strings` output. The hypotheses in this section had yet to be tested on the phone.
 
 ### UEFI-side dependency chain
 `XhciPciEmulation` → `UsbConfigDxe` → `UsbPwrCtrlDxe` → PMIC protocols from `PmicDxe`.
@@ -47,7 +49,7 @@ Method: decoded the `.depex` files and `strings` of the SM8250 USB binaries. No 
 Commits `5d54d77`, `b14d952` and `cb9bf8f` chased an `ASSERT DebugLib.c +78` crash by swapping the DebugLib to `BaseDebugLibNull` and then removing `PmicDxe`. *Hypothesis:* the assert string is baked into Qualcomm's closed binary (its own DebugLib is statically linked, with a Samsung build path in the strings), so changing the EDK2 DebugLib could not have affected it. The root cause of the crash is unknown.
 
 ### ACPI side (Windows)
-Independent of the above: Windows needs a USB controller in the DSDT. Relevant MMIO is `USB30_PRIM` 0x0A600000 / `USB30_SEC` 0x0A800000, both already in the memory map.
+Windows still needs the USB controller declared in the DSDT. Its MMIO ranges are `USB30_PRIM` 0x0A600000 / `USB30_SEC` 0x0A800000, both already in the memory map.
 
 ### Next experiments, in order
 1. Build a test image with `PmicDxe` re-enabled and `munch.dtb`/memory map unchanged. Check serial/framebuffer for the crash and whether a USB keyboard works in the UEFI menu. This separates the UEFI problem from the Windows problem.
@@ -85,14 +87,15 @@ Source: `/sys/firmware/fdt` on a stock Android 14 / kernel 4.19.157 munch (`2202
 - Stock `boot_a` is backed up (not in git); Android was restored.
 
 ## Result: USB host works (2026-11-17)
-USB host now works in Windows (mouse verified). Summary of what mattered:
+A USB mouse worked in Windows after these changes.
+
 - Bootloader state (probed on screen): usb30_prim GDSC on, resets released, master/sleep/AXI/PHY-aux clocks on, `mock_utmi_clk` off, DWC3 in device mode (`CURMOD 0`), `phy_pipe_clk` off.
 - Firmware `MunchUsbDxe`: enable `mock_utmi_clk` (GCC 0xF01C), QSCRATCH `GENERAL_CFG` UTMI-as-PIPE select, stop device controller, `GCTL.PRTCAPDIR = host`. xHCI then reads `HCIVERSION 0x0110`. GCC (0x100000) had to be added to the UEFI memory map.
 - Windows: `USB0` as `PNP0D10` with inbox usbxhci. Tried and rejected: `QCOM25A6` + qcxhcifilter8250 (CLOCK_WATCHDOG), with or without the extra wake interrupts and the IORT; URS/Type-C path (needs PEP); real PEP0 (qcpep fails add).
-- The earlier hangs were the controller still being in device mode, then the Qualcomm filter driver.
+- The first hang occurred while the controller was still in device mode. After switching to host mode, the Qualcomm filter driver caused another hang.
 
 ## USB mouse reliability (2026-11-18)
-First builds had a flaky mouse: sometimes not detected after boot, needing replugs. Cause: `USB0` declared `_S0W = 3` (can wake from D3 while the system runs), so Windows idled the xHCI into D3, but the wake interrupts a sleeping controller needs (HS-PHY DP/DM wake, pwr_event) are not wired in `_CRS`. Fix: `_S0W = 0` (D0 only). Verified: the mouse stays connected and works after replugging.
+In the first builds, the mouse sometimes needed to be unplugged and reconnected after boot. `USB0` declared `_S0W = 3` (can wake from D3 while the system runs), so Windows idled the xHCI into D3, but the wake interrupts a sleeping controller needs (HS-PHY DP/DM wake, pwr_event) are not wired in `_CRS`. After setting `_S0W = 0` (D0 only), the mouse stayed connected and worked after replugging.
 
 ## INTERNAL_POWER_ERROR (0xA0): two different causes (2026-12-28)
 
@@ -114,7 +117,7 @@ Windows raises 0xA0 with `0xBEEF, 0x8003, <PSCI function>, <return value>` when 
 
 ## Touch firmware bring-up (branch `feat/munch-touch`, not merged)
 
-**Result (2026-11-18/19): proof of life reached.** `MunchTouchDxe` reads the FocalTech chip ID from firmware: `Touch chip ID: 56 52 (expect 56 52)`. The SPI bus, rails and framing (4-byte header, 3 dummy bytes, CRC16-kermit) are all confirmed. Windows still needs a FocalTech SPI touch driver (none in the image).
+**Result (2026-11-18/19).** `MunchTouchDxe` reads the FocalTech chip ID from firmware: `Touch chip ID: 56 52 (expect 56 52)`. The SPI bus, rails and framing (4-byte header, 3 dummy bytes, CRC16-kermit) are all confirmed. Windows still needs a FocalTech SPI touch driver (none in the image).
 
 What was wrong, in the order it was found (each item came from filming the boot screen):
 
@@ -135,7 +138,7 @@ Open points:
 
 ## Windows touch driver: feasibility and plan (2026-11-19)
 
-Facts that decide the design:
+These were the constraints before the Windows driver was written.
 
 * **Test signing is on** in the BCD copy we have (`AllowPrereleaseSignatures` `16000049` = 1, `DisableIntegrityChecks` `16000048` = 1), so a test-signed driver loads.
 * **PEP0 is the fake `PNP0D80` stub**, so Qualcomm's SPI/GPIO stack (`qcspi8250` `QCOM250F`, `qcgpio8250` `QCOM250D`) cannot get clocks, pins or regulators from it and is not a safe base. The inbox `hidspi_km` (`PNP0C51`) is no use either: the chip does not speak HID-over-SPI (FTS register protocol with CRC).
@@ -143,7 +146,7 @@ Facts that decide the design:
 * **Touch frame** (from the vendor `focaltech_core.c`): read register `0x01` (command byte `0xA0` = read + CRC, 2 length bytes, 3 dummy bytes), 63 data bytes: byte 2 low nibble = point count, then 6 bytes per point: `[3]` bits 7:6 event (0 down, 1 up, 2 contact), `[3]` low nibble and `[4]` = X high bits, `[5]` high nibble = id, low nibble and `[6]` = Y, `[7]`/`[8]` = precision and area. X = `((b3 & 0x0F) << 11) + (b4 << 3) + ((b7 & 0xE0) >> 5)`, Y likewise with `b5`, `b6`, `(b7 & 0x1C) >> 2`; ids >= 10 mean no point. Coordinate range 0..10800 x 0..24000 (DT `display-coords` `0x2a30` / `0x5dc0`), 10 points. The INT pin (GPIO 39, active low) signals a frame.
 * One frame is 72 bytes with the framing, more than the SE FIFO (16 words, 64 bytes), so the driver must refill TX and drain RX during the transfer (or read fewer points).
 
-Proposed design (not started):
+The design was still on paper.
 
 1. **Firmware** (`MunchTouchDxe`): keep the bring-up, drop the on-screen text and the 20 s hold (quiet mode), keep the RPMh VRM votes. Add an ACPI device `MFTS0001` to the munch DSDT with two memory resources: SE4 (`0x990000`, `0x4000`) and the south TLMM page holding GPIO 39 (`0x0F527000`, `0x1000`, level in the `io` register at +4).
 2. **Windows driver** (KMDF, `munchfts.sys`): map the two resources, poll GPIO 39 every ~8 ms (a GPIO interrupt would need the Qualcomm GPIO driver), do the GENI full-duplex transfer (opcode 3) with FIFO refill, CRC-check, decode, and report through VHF (Virtual HID Framework) as a 10-point HID touch digitizer. Build with the WDK on a GitHub Actions Windows runner (ARM64), test-sign, and install with `pnputil` (needs a way to run commands on the phone: the earlier Startup-folder script, or USB Ethernet + RDP now that USB host works).
@@ -151,7 +154,7 @@ Proposed design (not started):
 
 ## Windows touch works (2026-11-19)
 
-Touch input works in Windows on the munch with `munchfts.sys` (branch `feat/munch-touch`, not merged). Pieces:
+Touch worked in Windows with `munchfts.sys` on `feat/munch-touch`. The branch had yet to be merged when this test ran.
 
 * **Firmware** `MunchTouchDxe` (quiet mode, `MUNCH_TOUCH_VERBOSE` = FALSE): clocks, pins, RPMh rails, reset, SE4 init; prints one line (`MunchTouch: chip ID 56 52`) and holds 1 s.
 * **ACPI** `AcpiTables/munch/touch_fts.asl`: device `MFTS0001` with memory resources SE4 (`0x990000`, `0x4000`) and the south TLMM GPIO 39 page (`0xF527000`, `0x1000`). **`DSDT.aml` is a committed file**: CI does not recompile it, so after editing any `.asl` run the `build-dsdt.yml` workflow and commit the resulting `DSDT.aml`, otherwise the device is missing in Windows (this cost one test cycle).

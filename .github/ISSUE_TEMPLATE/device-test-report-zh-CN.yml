@@ -1,0 +1,53 @@
+name: 设备测试报告（简体中文）
+description: 分享固件在你的 POCO F4 或 Redmi K40S 上的测试结果
+labels: ["test-report"]
+body:
+  - type: input
+    id: device
+    attributes:
+      label: 手机
+      description: 请填写型号、销售地区和内存容量，例如 POCO F4 8/256 GB 国际版或 Redmi K40S 12/256 GB 国行。
+    validations:
+      required: true
+  - type: input
+    id: build
+    attributes:
+      label: 固件版本
+      description: 请填写发布标签或提交号，例如 munch-v1.0.0。
+    validations:
+      required: true
+  - type: input
+    id: android
+    attributes:
+      label: Android ROM 和 root 方式
+      description: 例如 HyperOS 1.0 + Magisk 27。
+  - type: input
+    id: windows
+    attributes:
+      label: Windows 版本和内部版本号（如已测试）
+      description: 在 Windows 中运行 winver 查看内部版本号。
+  - type: dropdown
+    id: install
+    attributes:
+      label: 你使用了哪种安装方式？
+      options:
+        - woa-installer
+        - 按 Wiki 指南手动安装
+        - 其他
+  - type: checkboxes
+    id: works
+    attributes:
+      label: 哪些功能正常？
+      options:
+        - label: UEFI 启动画面和启动菜单
+        - label: Windows 成功进入桌面
+        - label: USB 鼠标或键盘
+        - label: 触摸屏（已安装 munchfts 驱动）
+        - label: Wi-Fi（已安装高通驱动）
+        - label: 电量显示和充电
+        - label: 切换回 Android
+  - type: textarea
+    id: details
+    attributes:
+      label: 不可用的功能和其他说明
+      description: 请提供停止代码，并注明哪些功能尚未测试。上传附件前请删除序列号、MAC 地址和其他个人信息。

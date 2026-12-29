@@ -21,13 +21,18 @@ body:
     attributes:
       label: Android ROM and root method
       description: For example HyperOS 1.0 + Magisk 27
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version and build, if tested
+      description: Run winver in Windows to find the build number.
   - type: dropdown
     id: install
     attributes:
       label: How did you install?
       options:
         - woa-installer
-        - Manual steps from the README
+        - Manual steps from the wiki
         - Other
   - type: checkboxes
     id: works
@@ -38,9 +43,11 @@ body:
         - label: Windows reached the desktop
         - label: USB mouse / keyboard
         - label: Touchscreen (munchfts driver installed)
+        - label: Wi-Fi (Qualcomm driver installed)
+        - label: Battery reporting and charging
         - label: Switching back to Android
   - type: textarea
     id: details
     attributes:
       label: What did not work, and anything else
-      description: Photos or a short video of the boot screen help a lot. Windows logs are in C:\munch-diag and C:\Windows\Temp\munchfts.log if present.
+      description: Include any stop code and note which features you did not test. Remove serial numbers, MAC addresses and other personal information from attachments.

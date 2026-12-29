@@ -1,5 +1,11 @@
 blank_issues_enabled: true
 contact_links:
-  - name: Install with woa-installer
-    url: https://github.com/0xSelenicDove/woa-installer
-    about: The one-click dual-boot installer has its own issue tracker.
+  - name: Installation and troubleshooting
+    url: https://github.com/0xSelenicDove/edk2-msm-munch/wiki
+    about: Check the supported devices, installation instructions and known issues.
+  - name: 安装与故障排除（简体中文）
+    url: https://github.com/0xSelenicDove/edk2-msm-munch/wiki#简体中文指南
+    about: 查看中文安装指南、故障排除和硬件支持状态。
+  - name: Report a woa-installer bug
+    url: https://github.com/0xSelenicDove/woa-installer/issues
+    about: Use the installer tracker for problems with the app or CLI.

@@ -5,11 +5,11 @@ Thanks for looking. This port only has one tested phone, so reports and small fi
 ## Easiest ways to help
 * Run a build on your own POCO F4 / Redmi K40S and file a **device test report** (Issues > New issue).
 * Pick an issue labelled `help wanted` or `good first issue`.
-* Improve the docs: anything that confused you while installing is a good README fix.
+* Improve the docs: anything that confused you while installing is a good wiki fix.
 
 ## How the project is built and tested
 * **No local toolchain needed.** The `build-munch.yml` GitHub Actions workflow builds the firmware; push a branch and run it (`gh workflow run build-munch.yml --ref <branch>`), then download the `uefi-installer-munch.zip` artifact. After a change to an `.asl` file, run *Build munch DSDT.aml* and commit its output (`DSDT.aml` is committed).
-* **Test with the A/B slot setup.** Android stays in slot A, UEFI goes in slot B, so a bad build can always be recovered: hold Power + Volume Down into fastboot and `fastboot set_active a`. See the README install section and `tools/munch-switch-os.sh`.
+* **Test with the A/B slot setup.** Android stays in slot A, UEFI goes in slot B, so a bad build can always be recovered: hold Power + Volume Down into fastboot and `fastboot set_active a`. See the [installation guide](https://github.com/0xSelenicDove/edk2-msm-munch/wiki/Installation) and `tools/munch-switch-os.sh`.
 * **Use the installer ZIP**, never the plain `boot-munch.img` (wrong boot header version).
 
 ## Releases

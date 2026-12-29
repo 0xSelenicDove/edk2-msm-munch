@@ -1,0 +1,18 @@
+name: 功能建议（简体中文）
+description: 建议改进固件、硬件支持或文档
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: use-case
+    attributes:
+      label: 你想完成什么？
+      description: 请描述使用场景和目前遇到的限制。
+    validations:
+      required: true
+  - type: textarea
+    id: improvement
+    attributes:
+      label: 你希望怎样改进？
+      description: 请注明涉及的设备或组件，并附上相关 Issue 的链接。
+    validations:
+      required: true

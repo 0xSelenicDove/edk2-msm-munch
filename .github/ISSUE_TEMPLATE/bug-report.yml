@@ -3,6 +3,13 @@ description: Something broke on the munch firmware or the Windows driver
 labels: ["bug"]
 body:
   - type: input
+    id: device
+    attributes:
+      label: Phone model, region and RAM
+      placeholder: POCO F4 8 GB Global
+    validations:
+      required: true
+  - type: input
     id: build
     attributes:
       label: Firmware build (release tag or commit)
@@ -18,7 +25,14 @@ body:
     id: steps
     attributes:
       label: Steps to reproduce
+      description: Include the install method and the last screen or step that worked.
   - type: textarea
     id: logs
     attributes:
       label: Screen text, photos or logs
+      description: Include any stop code or error message. Remove serial numbers, MAC addresses and other personal information before uploading.
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version and build, if applicable
+      description: Run winver in Windows to find the build number.

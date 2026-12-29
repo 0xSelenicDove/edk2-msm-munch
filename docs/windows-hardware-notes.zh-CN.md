@@ -1,0 +1,72 @@
+# Windows 硬件技术说明
+
+[English](windows-hardware-notes.md) | **简体中文**
+
+[硬件支持状态](https://github.com/0xSelenicDove/edk2-msm-munch/wiki/硬件支持状态)
+
+## USB 主机模式是如何实现的
+
+刚刷完机时鼠标能用，重启后就失灵，Windows 日志里报 *port reset failed*。Bootloader 只在 fastboot 模式下初始化 USB 2.0 PHY。正常启动时，控制器仍然通电，大部分时钟也还在运行，但控制器处于设备模式，`mock_utmi_clk` 处于关闭状态。高通的 `UsbConfigDxe` 一直在等一个本移植没有提供的协议。
+
+每次启动时，`MunchUsbDxe` 都会用 munch 设备树里的调校值执行 Linux 的 Synopsys-femto PHY 初始化。接着启用 UTMI 时钟，把 PIPE 时钟切到 UTMI，停止设备控制器，再切换到主机模式。这里的时钟切换沿用了 Linux 的 `dwc3_qcom_select_utmi_clk`。手机接口只有 USB 2.0，用不到 USB 3.0 PHY。要看驱动的状态日志，请使用关闭 `MUNCH_QUIET_BOOT` 的固件构建。
+
+DSDT 把 `USB0` 声明为标准 ACPI xHCI 控制器（`PNP0D10`）。高通的 `qcxhcifilter`（`QCOM25A6`）曾让 Windows 卡死并报 `CLOCK_WATCHDOG_TIMEOUT`。目前 USB-C 只能做主机。Windows 的 Type-C 端口管理器和 URS 角色切换都依赖高通 PEP，缺少完整的 SM8250 时钟和电源表时，`QCOM2519` 会报 `CM_PROB_FAILED_ADD`。
+
+目前仍使用占位 PEP。来自另一款高通产品的闭源 `PmicDxe` 在 munch 上会触发断言，导致手机反复重启。按键由 `MunchButtonsDxe` 直接读取。排查过程见 [USB 和触摸屏调查笔记](touch-usb-investigation.zh-CN.md)（[英文原文](touch-usb-investigation.md)）。
+
+<a id="touchscreen-munchfts"></a>
+## 触摸屏（`munchfts`）
+
+这台手机没有可用的 PEP，Windows 用不了高通的 SPI 和 GPIO 驱动。硬件初始化由 `MunchTouchDxe` 在 Windows 启动前完成。它打开 QUP 时钟，把 GPIO 8–11 切换为 SPI 功能。`s_ahb` 带有硬件时钟门控，读到的状态有时看起来像时钟没开。
+
+触摸屏的两路电源由 PM8150L 提供，分别是 `ldoc1`（1.8 V）和 `ldoc10`（3.2 V）。这两路电源归 RPMh 管，不能通过 SPMI 开关。固件从 AOP command DB 取地址，再通过 APPS RSC DRV2 发送 RPMh 请求。随后释放 GPIO 33 上的复位信号，把 GENI 串行引擎设为 SPI 模式 0 和全双工操作码 3，最后等待 1 秒。默认只记录错误。需要完整日志时，在 `MunchTouchDxe.c` 里设置 `MUNCH_TOUCH_VERBOSE`。
+
+`touch_fts.asl` 定义了 ACPI 设备 `MFTS0001`，并公开 SE4 寄存器和 GPIO 39 所在的页。改过任何 `.asl` 文件后，运行 *Build munch DSDT.aml*，再把生成的 `DSDT.aml` 提交到仓库。
+
+`windows/munchfts` 里的 KMDF 驱动直接访问 SE4，每 8 ms 读取一次 FTS 触摸帧，再通过 Virtual HID Framework 上报最多 10 个触点。原始坐标以 1/8 像素为单位（0..8639 × 0..19199）。驱动目前靠轮询，还没有处理中断和睡眠唤醒。芯片也不会上报屏幕最上沿一条窄区域内的触摸。
+
+*Build munchfts* 工作流用 NuGet 提供的 WDK 构建 ARM64 驱动并做测试签名。产物包括 `munchfts.sys`、`munchfts.inf`、`munchfts.cat` 和自签名证书 `munchfts-test.cer`。
+
+1. 按 [BCD 配置](https://github.com/0xSelenicDove/edk2-msm-munch/wiki/安装指南#bcd-配置)启用测试签名。
+2. 将 `munchfts-test.cer` 导入「受信任的根证书颁发机构」和「受信任的发布者」。
+3. 在管理员命令提示符中运行 `pnputil /add-driver munchfts.inf /install`，然后重启。INF 会把 `vhf` 加为下层筛选驱动。
+
+驱动日志在 `C:\Windows\Temp\munchfts.log`。
+
+<a id="wifi"></a>
+## Wi-Fi（QCA6390）
+
+实测从长时间睡眠中唤醒后，Wi-Fi 还能重新连接。持续使用的表现还没验证。
+
+Windows 启动前，`MunchPcieDxe` 通过 RPMh 给 QCA6390 供电，并初始化 PCIe 根复合体 0。Hypervisor 不允许直接旁路 SMMU，所以芯片走一个不做地址转换的 context bank。手机的大部分内存在 4 GB 以上。用 32 位 context bank 时，Windows 驱动会报代码 10。当前能用的配置采用 64 位地址。在这套配置下，Wi-Fi 芯片能访问手机的全部内存。Android 在同一台手机上限制了这类访问。固件日志写到 ESP 上的 `\munch-pcie.log`。
+
+`pcie.asl` 和 `Mcfg.dsl` 向 Windows 描述 PCIe 根复合体。Windows 会把芯片识别为 `PCI\VEN_17CB&DEV_1101`。
+
+### 安装高通驱动
+
+1. 在 [WOA-Project/Qualcomm-Reference-Drivers](https://github.com/WOA-Project/Qualcomm-Reference-Drivers) 的 `8180_CLS/200.0.70.0` 目录下载 `qcwlan6800sc8180.cab`（**1.0.1700**）。
+2. 用 `expand qcwlan6800sc8180.cab -F:* C:\wlan` 把文件解压到空目录。
+3. 在管理员命令提示符中运行 `pnputil /add-driver C:\wlan\qcwlan6800sc8180.inf /install`。
+
+1.0.2000、1.0.2140 和 1.0.2160 在内存问题修复前都曾导致 Windows 崩溃，修复后还没重新测试这些版本。
+
+### 使用手机原有的 MAC 地址（可选）
+
+驱动每次启动都会生成一个通用 MAC 地址。只允许已登记设备接入的网络可能因此拒绝连接。
+
+1. 在已 root 的 Android 中运行 `su -c 'xxd -p /data/vendor/mac_addr/wlan.mac'`，读取手机 MAC 地址的 12 位十六进制数字。
+2. 在 Windows 设备管理器中打开高通 Wi-Fi 网卡，选择「详细信息 → 驱动程序密钥」。末尾一般是 `\0001` 这样的编号。
+3. 在 `regedit` 中打开 `HKLM\SYSTEM\CurrentControlSet\Control\Class` 下对应的项，新建字符串值 `MacAddress`，填入 `xx:xx:xx:xx:xx:xx` 格式的地址，然后重启。删除这个值即可撤销修改。
+
+驱动的「Network Address」（`NetworkAddress`）只接受本地管理地址，会直接忽略出厂 MAC 地址，也不会提示。MAC 地址可以识别你的手机，请勿公开。
+
+### 使用手机原有的射频参数（可选）
+
+驱动默认用通用板级数据。如果找到 `bdwlan.eff`，就会先读这个文件，已签名的驱动包无需修改。
+
+1. 在已 root 的 Android 中复制 `/vendor/firmware_mnt/image/qca6390/bd_l11r.elf`。这是测试机实际加载的文件，其他版本的手机可能用的是另一个文件。
+2. 在 Windows 中把文件保存为 `C:\Windows\System32\drivers\bdwlan.eff`，然后重启。删除文件即可撤销修改。
+
+驱动日志确认文件已加载。一次测试中连接速率没有变化，信号覆盖范围还没比较过。射频文件属于高通和小米，仓库里没有收录，请勿公开。
+
+初始化日志和早期测试结果见 [PCIe/Wi-Fi 调查笔记](pcie-wifi-experiment.zh-CN.md)（[英文原文](pcie-wifi-experiment.md)）。

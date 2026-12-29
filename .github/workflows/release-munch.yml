@@ -49,18 +49,7 @@ jobs:
           [ -f artifacts/uefi-installer-munch.zip ] || fail "$SOURCE_TAG has no uefi-installer-munch.zip"
 
           previous="$(git tag --list 'munch-v*' --sort=-v:refname | head -n 1)"
-          {
-            echo "UEFI for the POCO F4 / Redmi K40S (\`munch\`). Flash \`uefi-installer-munch.zip\`."
-            echo
-            echo "- **Commit**: $commit"
-            echo "- **Promoted from**: \`$SOURCE_TAG\`"
-            if [ -n "$previous" ]; then
-              echo
-              echo "## Changes since $previous"
-              git log --no-merges --extended-regexp --grep='^(feat|fix|perf)(\(.*\))?!?:' \
-                --format='- %s (%h)' "$previous..$commit"
-            fi
-          } > notes.md
+          tools/release-notes.sh release "$commit" "$previous" > notes.md
 
           gh release create "$tag" artifacts/* --target "$commit" \
             --title "Munch UEFI v$VERSION" --notes-file notes.md --latest

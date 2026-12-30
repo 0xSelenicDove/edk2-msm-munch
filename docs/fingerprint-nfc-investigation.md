@@ -2,7 +2,7 @@
 
 **English** | [简体中文](fingerprint-nfc-investigation.zh-CN.md)
 
-Notes from the 2026-12-28 source review. The NFC hardware and the proposed driver still need testing on the phone.
+Notes from the 2026-12-28 source review, updated with the phone test of 2026-12-29. The NFC chip answers from the firmware. The Windows driver is not written yet.
 
 ## NFC
 
@@ -34,8 +34,7 @@ The touchscreen uses serial engine 4 on the same QUP wrapper. The clock setup an
 3. Write a UMDF 2 client for NfcCx. This port has no Windows I2C or GPIO driver, so the client would need direct hardware access to map the registers or a small kernel helper. Start by polling the interrupt pin, as `munchfts` does.
 
 ### Unknown
-- Whether the bootloader loads I2C firmware into serial engine 1, and leaves it open to the normal world.
-- Whether the chip gets its supply and reference clock without Android. The device tree lists no regulator for it.
+- Whether the chip gets its reference clock for the radio without Android. It has power and answers commands, but reading a tag has not been tried.
 - Sleep and resume.
 - Contactless payments need the secure element and wallet support. This investigation covers NFC tags.
 

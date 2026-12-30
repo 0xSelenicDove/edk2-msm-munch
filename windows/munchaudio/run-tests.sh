@@ -15,3 +15,5 @@ run mdtcore mdtcore.c
 run smp2pcore smp2pcore.c smemcore.c
 run glinkcore glinkcore.c smemcore.c
 run ampcore ampcore.c
+run ampsetup ampsetup.c
+run afecore afecore.c

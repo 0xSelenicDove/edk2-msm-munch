@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
-/* ampcore - read a register of the speaker amps (TFA9874) over I2C made from two plain pins.  Reads only. */
+/* ampcore - read and write registers of the speaker amps (TFA9874) over I2C made from two plain pins. */
 #pragma once
 
 #include "types.h"
@@ -21,3 +21,4 @@ typedef struct {
 typedef enum { AMP_OK, AMP_NO_ANSWER, AMP_BUS_STUCK } AMP_RESULT;
 
 AMP_RESULT AmpRead(const AMP_PINS *Pins, uint8_t Address, uint8_t Register, uint16_t *Value);
+AMP_RESULT AmpWrite(const AMP_PINS *Pins, uint8_t Address, uint8_t Register, uint16_t Value);

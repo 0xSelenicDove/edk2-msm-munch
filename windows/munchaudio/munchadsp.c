@@ -1,11 +1,13 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 /*
- * munchadsp - one silent test of the parts that sound needs on Xiaomi munch.  Started by hand, runs once:
- * reads the ID of the two speaker amps, starts the audio processor (ADSP), asks its audio service for its state and
- * version, and shuts it down again.  Log: C:\Windows\Temp\munch-audio.log.
+ * munchadsp - first sound on Xiaomi munch.  Started by hand, runs once: starts the audio processor (ADSP), sets up the
+ * speaker amps with the booster off and a low gain, plays two short beeps on the top and two on the bottom speaker,
+ * and switches everything off again.  Log: C:\Windows\Temp\munch-audio.log.
  */
 #include "adsp.h"
-#include "ampcore.h"
+#include "afecore.h"
+#include "ampbus.h"
+#include "ampsetup.h"
 #include "../munchuart/filelog.h"
 
 #define FIRMWARE_FOLDER    L"\\??\\C:\\munch-audio\\adsp"
@@ -16,63 +18,48 @@
 #define PIN_CONFIG         0x0U
 #define PIN_IO             0x4U
 #define PIN_IO_IN          (1U << 0)
-#define PIN_PULL_UP        3U               // GPIO function, input, 2 mA
-#define PIN_OUTPUT         (1U << 9)
-#define PIN_AMP_DATA       119U
-#define PIN_AMP_CLOCK      120U
 #define PIN_AMP_TOP_RESET  114U
 #define PIN_AMP_LOW_RESET  140U
-#define QUARTER_BIT_US     5U               // 50 kHz
 
 #define AVCS_GET_STATE     0x0001290CU
-#define AVCS_GET_VERSIONS  0x00012905U
+#define APR_BASIC_ANSWER   0x000110E8U
 #define ANSWER_TIMEOUT_MS  1000U
 #define SERVICE_START_MS   3000U
 #define LOGGED_WORDS       8U
+#define BEEP_MS            300U
+#define BEEP_GAP_MS        250U
+#define BEEP_GAIN_1        0x0200U
+#define BEEP_GAIN_2        0x0800U          // the most that afecore.c lets through
 
 DRIVER_INITIALIZE DriverEntry;
 DRIVER_UNLOAD     AudioTestUnload;
 KSTART_ROUTINE    AudioTestThread;
 
 typedef struct {
-    volatile UCHAR *Data;
-    volatile UCHAR *Clock;
-} AMP_BUS;
+    PCSTR Name;
+    UCHAR Address;
+    UCHAR Slot;                         // 0: left, 1: right
+} TEST_AMP;
+
+typedef struct {
+    ULONG           Pin;
+    ULONG           Config;
+    volatile UCHAR *Registers;
+    ULONG           OldConfig;
+} LINK_PIN;
+
+static const TEST_AMP mAmps[] = { { "top", AMP_TOP, 0 }, { "bottom", AMP_BOTTOM, 1 } };
+
+// Clock, sync and data to the amps, 8 mA, driven by the ADSP.
+static LINK_PIN mLinkPins[] = {
+    { 133, (1U << 2) | (3U << 6) | (1U << 9), NULL, 0 },
+    { 135, (1U << 2) | (3U << 6) | (1U << 9), NULL, 0 },
+    { 137, (3U << 2) | (3U << 6), NULL, 0 },
+};
 
 static PETHREAD mThread;
 
 /* --- amps --- */
-
-static void Drive(volatile UCHAR *Pin, bool Released)
-{
-    RegWrite(Pin, PIN_CONFIG, PIN_PULL_UP | (Released ? 0 : PIN_OUTPUT));
-}
-
-static void AmpSetClock(void *Context, bool Released)
-{
-    Drive(((AMP_BUS *)Context)->Clock, Released);
-}
-
-static void AmpSetData(void *Context, bool Released)
-{
-    Drive(((AMP_BUS *)Context)->Data, Released);
-}
-
-static bool AmpClock(void *Context)
-{
-    return (RegRead(((AMP_BUS *)Context)->Clock, PIN_IO) & PIN_IO_IN) != 0;
-}
-
-static bool AmpData(void *Context)
-{
-    return (RegRead(((AMP_BUS *)Context)->Data, PIN_IO) & PIN_IO_IN) != 0;
-}
-
-static void AmpPause(void *Context)
-{
-    UNREFERENCED_PARAMETER(Context);
-    KeStallExecutionProcessor(QUARTER_BIT_US);
-}
 
 static void LogPin(PCSTR Name, ULONG64 Bank, ULONG Pin)
 {
@@ -86,45 +73,15 @@ static void LogPin(PCSTR Name, ULONG64 Bank, ULONG Pin)
     Unmap(Registers, PIN_SIZE);
 }
 
-static void ReadAmp(const AMP_PINS *Pins, PCSTR Name, UCHAR Address)
+static bool CheckAmp(const TEST_AMP *Amp)
 {
-    static const PCSTR Results[] = { "answered", "NO ANSWER", "BUS STUCK" };
-    USHORT             Revision = 0;
-    AMP_RESULT         Result = AmpRead(Pins, Address, AMP_REVISION, &Revision);
+    USHORT Revision = 0;
+    bool   Found;
 
-    LogF("result: amp %s (0x%02x) %s, revision 0x%04x%s", Name, Address, Results[Result], Revision,
-         Result == AMP_OK && (Revision & 0xFF) == AMP_TFA9874 ? " = TFA9874" : "");
-}
-
-static void CheckAmps(void)
-{
-    AMP_BUS  Bus;
-    AMP_PINS Pins = { &Bus, AmpSetClock, AmpSetData, AmpClock, AmpData, AmpPause };
-
-    LogPin("top amp reset", TLMM_NORTH, PIN_AMP_TOP_RESET);
-    LogPin("bottom amp reset", TLMM_WEST, PIN_AMP_LOW_RESET);
-    Bus.Data = MapDevice(TLMM_NORTH + (ULONG64)PIN_AMP_DATA * PIN_SIZE, PIN_SIZE);
-    Bus.Clock = MapDevice(TLMM_NORTH + (ULONG64)PIN_AMP_CLOCK * PIN_SIZE, PIN_SIZE);
-    if (Bus.Data != NULL && Bus.Clock != NULL) {
-        ULONG DataConfig = RegRead(Bus.Data, PIN_CONFIG);
-        ULONG DataIo = RegRead(Bus.Data, PIN_IO);
-        ULONG ClockConfig = RegRead(Bus.Clock, PIN_CONFIG);
-        ULONG ClockIo = RegRead(Bus.Clock, PIN_IO);
-
-        // Released first, then the output value: the lines are only ever pulled low, never driven high.
-        Drive(Bus.Data, true);
-        Drive(Bus.Clock, true);
-        RegWrite(Bus.Data, PIN_IO, 0);
-        RegWrite(Bus.Clock, PIN_IO, 0);
-        ReadAmp(&Pins, "top", AMP_TOP);
-        ReadAmp(&Pins, "bottom", AMP_BOTTOM);
-        RegWrite(Bus.Data, PIN_IO, DataIo);
-        RegWrite(Bus.Clock, PIN_IO, ClockIo);
-        RegWrite(Bus.Data, PIN_CONFIG, DataConfig);
-        RegWrite(Bus.Clock, PIN_CONFIG, ClockConfig);
-    }
-    Unmap(Bus.Data, PIN_SIZE);
-    Unmap(Bus.Clock, PIN_SIZE);
+    Found = AmpBusRead((void *)&Amp->Address, AMP_REVISION, &Revision) && (Revision & 0xFF) == AMP_TFA9874;
+    LogF("result: amp %s (0x%02x) %s, revision 0x%04x", Amp->Name, Amp->Address, Found ? "found" : "NOT FOUND",
+         Revision);
+    return Found;
 }
 
 /* --- audio processor --- */
@@ -154,6 +111,118 @@ static bool WaitForServices(APR_REPLY *Reply)
     return false;
 }
 
+/* --- tone --- */
+
+static bool SendAfe(PCSTR Name, AFE_MESSAGE Message)
+{
+    static APR_REPLY Reply;
+    bool             Ok;
+
+    RtlZeroMemory(&Reply, sizeof(Reply));
+    Ok = AdspCommand(AFE_SERVICE, Message.Opcode, Message.Words, Message.Length, ANSWER_TIMEOUT_MS, &Reply) &&
+         Reply.Opcode == APR_BASIC_ANSWER && Reply.Length >= 8 && Reply.Words[0] == Message.Opcode && Reply.Words[1] == 0;
+    LogF("%s: %s (answer 0x%08x, 0x%x, 0x%x)", Name, Ok ? "ok" : "REFUSED", Reply.Opcode, Reply.Words[0],
+         Reply.Words[1]);
+    return Ok;
+}
+
+static bool OpenLinkPins(void)
+{
+    ULONG I;
+
+    for (I = 0; I < ARRAYSIZE(mLinkPins); I++) {
+        LINK_PIN *Pin = &mLinkPins[I];
+
+        Pin->Registers = MapDevice(TLMM_WEST + (ULONG64)Pin->Pin * PIN_SIZE, PIN_SIZE);
+        if (Pin->Registers == NULL) {
+            return false;
+        }
+        Pin->OldConfig = RegRead(Pin->Registers, PIN_CONFIG);
+        RegWrite(Pin->Registers, PIN_CONFIG, Pin->Config);
+    }
+    return true;
+}
+
+static void CloseLinkPins(void)
+{
+    ULONG I;
+
+    for (I = 0; I < ARRAYSIZE(mLinkPins); I++) {
+        LINK_PIN *Pin = &mLinkPins[I];
+
+        if (Pin->Registers != NULL) {
+            RegWrite(Pin->Registers, PIN_CONFIG, Pin->OldConfig);
+            Unmap(Pin->Registers, PIN_SIZE);
+            Pin->Registers = NULL;
+        }
+    }
+}
+
+static AMP_IO AmpIo(const TEST_AMP *Amp)
+{
+    AMP_IO Io = { (void *)&Amp->Address, AmpBusRead, AmpBusWrite, AmpBusPauseMs };
+
+    return Io;
+}
+
+static bool Beep(const TEST_AMP *Amp, const AMP_IO *Io, ULONG Gain)
+{
+    AMP_STATUS Status;
+    bool       Sent = SendAfe("tone", AfeSpeakerTone(BEEP_MS, Gain));
+    bool       Healthy;
+
+    SleepMs(BEEP_MS / 2);
+    Healthy = AmpIsHealthy(Io, &Status);
+    LogF("result: amp %s, tone gain 0x%lx %s, amp %s, control 0x%04x alarms 0x%04x state 0x%04x", Amp->Name, Gain,
+         Sent ? "sent" : "NOT SENT", Healthy ? "healthy" : "FAULT", Status.Control, Status.Alarms, Status.State);
+    if (Healthy) {
+        SleepMs(BEEP_MS / 2 + BEEP_GAP_MS);
+    }
+    return Sent && Healthy;
+}
+
+static void PlayOn(const TEST_AMP *Amp)
+{
+    AMP_IO     Io = AmpIo(Amp);
+    AMP_STATUS Status;
+
+    if (!AmpPowerUp(&Io, &Status)) {
+        LogF("result: amp %s DID NOT START, control 0x%04x alarms 0x%04x state 0x%04x", Amp->Name, Status.Control,
+             Status.Alarms, Status.State);
+        return;
+    }
+    if (Beep(Amp, &Io, BEEP_GAIN_1)) {
+        (void)Beep(Amp, &Io, BEEP_GAIN_2);
+    }
+    LogF("amp %s: %s", Amp->Name, AmpPowerDown(&Io) ? "off" : "DID NOT SWITCH OFF");
+}
+
+static void PlayTones(void)
+{
+    bool  Ready[ARRAYSIZE(mAmps)];
+    ULONG I;
+
+    // Both amps are set up and off before the link starts, so nothing can be heard from it.
+    for (I = 0; I < ARRAYSIZE(mAmps); I++) {
+        AMP_IO Io = AmpIo(&mAmps[I]);
+
+        Ready[I] = CheckAmp(&mAmps[I]) && AmpConfigure(&Io, mAmps[I].Slot, AMP_GAIN_TEST);
+        LogF("amp %s: %s", mAmps[I].Name, Ready[I] ? "set up, booster off" : "SETUP FAILED, not used");
+    }
+    if ((Ready[0] || Ready[1]) && OpenLinkPins() && SendAfe("speaker clock", AfeSpeakerClock(true))) {
+        if (SendAfe("speaker format", AfeSpeakerFormat()) && SendAfe("speaker port", AfeSpeakerPort(true))) {
+            for (I = 0; I < ARRAYSIZE(mAmps); I++) {
+                if (Ready[I]) {
+                    PlayOn(&mAmps[I]);
+                }
+            }
+            (void)SendAfe("speaker port stop", AfeSpeakerPort(false));
+        }
+        (void)SendAfe("speaker clock stop", AfeSpeakerClock(false));
+    }
+    CloseLinkPins();
+}
+
 static void CheckAdsp(void)
 {
     static APR_REPLY Reply;
@@ -165,9 +234,10 @@ static void CheckAdsp(void)
 
         LogReply("state", &Reply);
         LogF("result: audio service %s", Ready ? "READY" : "not ready");
-        if (AdspCommand(APR_SERVICE_CORE, AVCS_GET_VERSIONS, NULL, 0, ANSWER_TIMEOUT_MS, &Reply)) {
-            LogReply("versions", &Reply);
+        if (Ready && AmpBusOpen()) {
+            PlayTones();
         }
+        AmpBusClose();
     }
     AdspStop();
 }
@@ -179,7 +249,8 @@ VOID AudioTestThread(PVOID Context)
 {
     UNREFERENCED_PARAMETER(Context);
     LogF("munchadsp: start");
-    CheckAmps();
+    LogPin("top amp reset", TLMM_NORTH, PIN_AMP_TOP_RESET);
+    LogPin("bottom amp reset", TLMM_WEST, PIN_AMP_LOW_RESET);
     CheckAdsp();
     LogF("result: finished");
     (void)PsTerminateSystemThread(STATUS_SUCCESS);

@@ -36,7 +36,10 @@
     <ClCompile Include="adsp.c" />
     <ClCompile Include="firmwarecalls.c" />
     <ClCompile Include="platform.c" />
+    <ClCompile Include="afecore.c" />
+    <ClCompile Include="ampbus.c" />
     <ClCompile Include="ampcore.c" />
+    <ClCompile Include="ampsetup.c" />
     <ClCompile Include="glinkcore.c" />
     <ClCompile Include="mdtcore.c" />
     <ClCompile Include="smemcore.c" />

@@ -139,6 +139,11 @@ int main(void)
     Bus.StuckClock = true;
     assert(AmpRead(&Pins, AMP_TOP, AMP_REVISION, &Value) == AMP_BUS_STUCK && Value == 0);
     assert(Bus.HostClock && Bus.HostData);
+
+    Bus = Idle();
+    assert(AmpWrite(&Pins, AMP_TOP, 0x52, 0xA55A) == AMP_OK && Bus.Starts == 1 && Bus.Stops == 1);
+    assert(Bus.WrittenCount == 3 && Bus.Written[0] == 0x52 && Bus.Written[1] == 0xA5 && Bus.Written[2] == 0x5A);
+    assert(AmpWrite(&Pins, AMP_BOTTOM, 0x52, 1) == AMP_NO_ANSWER && Bus.WrittenCount == 3);
     puts("ampcore: ok");
     return 0;
 }

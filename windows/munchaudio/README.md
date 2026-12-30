@@ -1,14 +1,15 @@
 # munchaudio - built-in sound on munch (work in progress)
 
-There is no sound yet. So far this folder holds `munchadsp`, a silent test driver that runs once:
+There is no sound device in Windows yet. So far this folder holds `munchadsp`, a test driver that runs once:
 
-1. reads the ID of the two speaker amps (TFA9874, I2C 0x34 and 0x35),
-2. starts the audio processor (ADSP) with the phone's own firmware,
-3. asks its audio service for its state and version,
-4. shuts the audio processor down again.
+1. starts the audio processor (ADSP) with the phone's own firmware and waits for its audio service,
+2. sets up the two speaker amps (TFA9874, I2C 0x34 and 0x35): booster off, gain at a quarter of the default,
+3. lets the ADSP make two short beeps on the top and two on the bottom speaker,
+4. switches the amps and the audio processor off again.
 
-It plays nothing, changes no amp register and flashes nothing. It works on the phone (2026-12-30): both amps answer,
-the ADSP is ready 23 ms after its start, its audio service answers, and it shuts down cleanly.
+Starting and stopping the ADSP and reaching the amps work on the phone (2026-12-30). The beeps have not run on a phone
+yet. `ampsetup.c` refuses to switch an amp on with the booster on or a high gain, because there is no speaker protection
+yet. Nothing is flashed.
 
 ## Run it
 
@@ -21,10 +22,11 @@ The log is copied next to the script as `munch-audio.log`.
 
 | File | Purpose |
 |---|---|
-| `munchadsp.c` | the test itself and the amp pins |
+| `munchadsp.c` | the test itself |
+| `ampbus.c` | I2C to the amps over two pins |
 | `adsp.c` | start and stop, packets to the audio services |
 | `firmwarecalls.c`, `smc.asm` | secure firmware, power controller, supply votes |
-| `smemcore`, `smp2pcore`, `glinkcore`, `mdtcore`, `ampcore` | logic without hardware access; `run-tests.sh` tests it |
+| `smemcore`, `smp2pcore`, `glinkcore`, `mdtcore`, `ampcore`, `ampsetup`, `afecore` | logic without hardware access; `run-tests.sh` tests it |
 
 ## Credits
 

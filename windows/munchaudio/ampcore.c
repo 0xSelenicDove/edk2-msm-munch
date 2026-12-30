@@ -124,3 +124,16 @@ AMP_RESULT AmpRead(const AMP_PINS *Pins, uint8_t Address, uint8_t Register, uint
     Stop(Pins);
     return Result;
 }
+
+AMP_RESULT AmpWrite(const AMP_PINS *Pins, uint8_t Address, uint8_t Register, uint16_t Value)
+{
+    const uint8_t Bytes[] = { (uint8_t)(Address << 1), Register, (uint8_t)(Value >> 8), (uint8_t)Value };
+    AMP_RESULT    Result = Start(Pins) ? AMP_OK : AMP_BUS_STUCK;
+    uint32_t      I;
+
+    for (I = 0; I < sizeof(Bytes) && Result == AMP_OK; I++) {
+        Result = WriteByte(Pins, Bytes[I]);
+    }
+    Stop(Pins);
+    return Result;
+}

@@ -1,5 +1,5 @@
 @echo off
-rem One silent test of the audio processor and the speaker amps.  See README.md.
+rem Plays four short quiet beeps: two on the top speaker, then two on the bottom speaker.  See README.md.
 rem Needs adsp.mdt and adsp.b00... from the phone's own Android in a folder "adsp" next to this file.
 rem Run from an administrator window.
 setlocal
@@ -29,7 +29,7 @@ sc create %TOOL% type= kernel start= demand binPath= "%WORK%\%TOOL%.sys" >nul
 if errorlevel 1 goto not_ready
 powershell -NoProfile -Command "Write-VolumeCache -DriveLetter C"
 
-echo Running the test. It takes up to 30 seconds and makes no sound.
+echo Listen now: two quiet beeps from the top speaker, then two from the bottom one.
 sc start %TOOL%
 if errorlevel 1 (
   echo Windows did not start the test driver.

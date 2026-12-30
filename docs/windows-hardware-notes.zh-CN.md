@@ -97,9 +97,9 @@ Windows 启动前，`MunchPcieDxe` 通过 RPMh 给 QCA6390 供电，并初始化
 
 需要包含 `MunchBtDxe` 的固件、已启用的[测试签名](https://github.com/0xSelenicDove/edk2-msm-munch/wiki/安装指南#bcd-配置)、已 root 的 Android，以及一台装有 Python 3.9 或更高版本的电脑。
 
-1. 下载高通原版驱动 [`qcbtfmuart8250.sys`](https://github.com/WOA-Project/windows_silicon_qcom_kona/blob/main/Drivers/Bluetooth/BTFMUART/qcbtfmuart8250.sys)。脚本只接受这个版本。
-2. 在已 root 的 Android 中复制 `/vendor/bt_firmware/image/htbtfw20.tlv` 和 `/vendor/bt_firmware/image/htnv20.bin`。
-3. 在 `windows/munchbt` 中安装唯一的依赖，然后生成安装包。遇到无法识别的文件时，脚本会停止。
+1. 下载高通原版驱动 [`qcbtfmuart8250.sys`](https://github.com/WOA-Project/windows_silicon_qcom_kona/blob/22221a09e02cb7054792427af60299b1c34d3c3e/Drivers/Bluetooth/BTFMUART/qcbtfmuart8250.sys)。脚本只接受这个版本。请保存到本仓库副本的 `windows/munchbt` 中，Git 会忽略该目录下的高通文件。
+2. 在已 root 的 Android 中复制 `/vendor/bt_firmware/image/htbtfw20.tlv` 和 `/vendor/bt_firmware/image/htnv20.bin`，放到同一目录。
+3. 在 `windows/munchbt` 中打开终端，安装唯一的依赖，然后生成安装包。遇到无法识别的文件时，脚本会停止。
 
    ```
    python -m pip install -r requirements.txt
@@ -120,4 +120,4 @@ Windows 启动前，`MunchPcieDxe` 通过 RPMh 给 QCA6390 供电，并初始化
 
 6. 重启 Windows。
 
-脚本每次都会生成新的证书，不会保存私钥。安装包中含有高通的文件，请勿分享。如需撤销，先用 `pnputil /enum-drivers` 找到对应的两个 `oem*.inf`，分别运行 `pnputil /delete-driver oemNN.inf /uninstall`，然后重启。
+脚本每次都会生成新的证书，不会保存私钥。安装包中含有高通的文件，请勿分享。如需撤销，先用 `pnputil /enum-drivers` 找到对应的两个 `oem*.inf`，分别运行 `pnputil /delete-driver oemNN.inf /uninstall`，然后重启。最后用 `certutil -delstore Root "munchbt test"` 和 `certutil -delstore TrustedPublisher "munchbt test"` 删除证书，并对 `"munchuart test"` 执行同样的操作。

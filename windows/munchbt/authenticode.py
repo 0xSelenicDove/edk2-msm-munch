@@ -2,6 +2,7 @@
 catalog.  The layouts copy what Inf2Cat and Set-AuthenticodeSignature produce; test_munchbt.py
 compares them with files made by those tools."""
 import datetime
+import functools
 import hashlib
 import struct
 
@@ -104,6 +105,18 @@ def pe_sign(data, signer):
     return bytes(out)
 
 
+def _damaged_is_value_error(function):
+    """Damaged data can break the parsing anywhere; callers get one kind of error."""
+    @functools.wraps(function)
+    def wrapper(data):
+        try:
+            return function(data)
+        except (IndexError, KeyError, struct.error) as problem:
+            raise ValueError("damaged signature data") from problem
+    return wrapper
+
+
+@_damaged_is_value_error
 def verify_pe(data):
     """Raises ValueError unless signature, hash and checksum are right.  Returns the certificate."""
     checksum, _ = pe_layout(data)
@@ -196,6 +209,7 @@ class Signer:
             tlv(0xA0, self.certificate), tlv(0x31, info))))
 
 
+@_damaged_is_value_error
 def verify(pkcs7):
     """Checks a signature made here or by Windows' tools.  Returns (content type, content, certificate);
     raises ValueError.  Says nothing about whether the certificate is trusted."""

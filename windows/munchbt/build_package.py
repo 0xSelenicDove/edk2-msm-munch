@@ -8,6 +8,7 @@ The result contains Qualcomm's files.  Keep it to yourself: do not publish or co
 import argparse
 import os
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -48,10 +49,15 @@ def check_package(files):
 
 
 def write_package(files, folder):
-    folder.mkdir(parents=True)
-    for name, data in files.items():
-        (folder / name).write_bytes(data)
-    check_package({name: (folder / name).read_bytes() for name in files})
+    """The folder appears only when everything in it is written and checked."""
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=folder.parent, prefix="munchbt-") as temporary:
+        draft = Path(temporary) / "package"
+        draft.mkdir()
+        for name, data in files.items():
+            (draft / name).write_bytes(data)
+        check_package({name: (draft / name).read_bytes() for name in files})
+        draft.rename(folder)
 
 
 def main(arguments=None):

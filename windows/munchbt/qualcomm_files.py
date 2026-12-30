@@ -30,6 +30,9 @@ DRIVER_CHANGES = {
 TLV_PATCH = 1
 TLV_SETTINGS = 2
 TLV_HEADER_BYTES = 4
+PATCH_CHIP = struct.Struct("<HH")       # product ID, ROM version
+PATCH_CHIP_OFFSET = 16
+QCA6390 = (0x0010, 0x0200)
 TAG_HEADER = struct.Struct("<HH8x")     # tag, length, 8 bytes that are not used here
 
 # {tag: (byte in it, {values seen so far}, value needed)}
@@ -61,7 +64,10 @@ def _check_tlv(data, kind, name):
 
 def check_patch(data):
     """The chip's firmware patch is used as it is."""
-    _check_tlv(data, TLV_PATCH, "the firmware patch (htbtfw20.tlv)")
+    name = "the firmware patch (htbtfw20.tlv)"
+    _check_tlv(data, TLV_PATCH, name)
+    if len(data) < PATCH_CHIP_OFFSET + PATCH_CHIP.size or PATCH_CHIP.unpack_from(data, PATCH_CHIP_OFFSET) != QCA6390:
+        raise ValueError(f"{name} is for another chip")
     return bytes(data)
 
 

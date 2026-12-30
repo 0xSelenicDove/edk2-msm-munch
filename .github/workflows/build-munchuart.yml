@@ -3,7 +3,7 @@ name: Build munchuart and munchbtprobe (Windows Bluetooth serial port)
 on:
   workflow_dispatch:
   push:
-    branches: [feat/munch-bt]
+    branches: [master, feat/munch-bt]
     paths:
       - "windows/munchuart/**"
       - "windows/munchbtprobe/**"

@@ -95,9 +95,9 @@ The places to patch in the driver and the settings came from the [elish project]
 
 You need firmware that contains `MunchBtDxe`, [test signing](https://github.com/0xSelenicDove/edk2-msm-munch/wiki/Installation#bcd-configuration), a rooted Android and a computer with Python 3.9 or later.
 
-1. Get Qualcomm's original driver, [`qcbtfmuart8250.sys`](https://github.com/WOA-Project/windows_silicon_qcom_kona/blob/main/Drivers/Bluetooth/BTFMUART/qcbtfmuart8250.sys). The script accepts only this version.
-2. From rooted Android, copy `/vendor/bt_firmware/image/htbtfw20.tlv` and `/vendor/bt_firmware/image/htnv20.bin`.
-3. In `windows/munchbt`, install the one requirement and build the package. The script stops if it does not recognise a file.
+1. Get Qualcomm's original driver, [`qcbtfmuart8250.sys`](https://github.com/WOA-Project/windows_silicon_qcom_kona/blob/22221a09e02cb7054792427af60299b1c34d3c3e/Drivers/Bluetooth/BTFMUART/qcbtfmuart8250.sys). The script accepts only this version. Save it in `windows/munchbt` in your copy of this repository; Git ignores Qualcomm's files there.
+2. From rooted Android, copy `/vendor/bt_firmware/image/htbtfw20.tlv` and `/vendor/bt_firmware/image/htnv20.bin` to the same folder.
+3. Open a terminal in `windows/munchbt`, install the one requirement and build the package. The script stops if it does not recognise a file.
 
    ```
    python -m pip install -r requirements.txt
@@ -118,4 +118,4 @@ You need firmware that contains `MunchBtDxe`, [test signing](https://github.com/
 
 6. Restart Windows.
 
-The script makes a new certificate each time and never saves its private key. The package contains Qualcomm's files, so do not share it. To undo the installation, find the two `oem*.inf` names with `pnputil /enum-drivers`, remove each with `pnputil /delete-driver oemNN.inf /uninstall`, and restart.
+The script makes a new certificate each time and never saves its private key. The package contains Qualcomm's files, so do not share it. To undo the installation, find the two `oem*.inf` names with `pnputil /enum-drivers`, remove each with `pnputil /delete-driver oemNN.inf /uninstall`, and restart. Then remove the certificates with `certutil -delstore Root "munchbt test"` and `certutil -delstore TrustedPublisher "munchbt test"`, and the same for `"munchuart test"`.

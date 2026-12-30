@@ -36,6 +36,10 @@ def tlv_file(kind, content):
     return bytes([kind]) + len(content).to_bytes(3, "little") + content
 
 
+def firmware_patch(product=0x0010, rom=0x0200):
+    return tlv_file(1, bytes(12) + struct.pack("<HH", product, rom) + b"code")
+
+
 def settings(speed=0x11, sleep=0x01, tags=None):
     tags = tags or [(2, bytes(6)), (17, bytes([0x15, speed, 0x22])), (27, bytes([sleep, 1, 10]))]
     return tlv_file(2, b"".join(struct.pack("<HH8x", tag, len(data)) + data for tag, data in tags))
@@ -70,6 +74,16 @@ class Signing(unittest.TestCase):
             a.verify(good[:-1] + bytes([good[-1] ^ 1]))
 
 
+    def test_damaged_data_is_a_value_error(self):
+        signed = a.pe_sign(small_pe(), self.signer)
+        for size in (0, 1, 2, 0x40, 0x90, len(signed) - 8):
+            with self.subTest(size), self.assertRaises(ValueError):
+                a.verify_pe(signed[:size])
+        for data in (b"", b"\x30", b"\x30\x00", b"\x30\x82"):
+            with self.subTest(data), self.assertRaises(ValueError):
+                a.verify(data)
+
+
 class Settings(unittest.TestCase):
     def test_only_speed_and_sleep_change(self):
         self.assertEqual(q.patch_settings(settings()), settings(speed=0x0E, sleep=0x00))
@@ -90,8 +104,9 @@ class Settings(unittest.TestCase):
                 q.patch_settings(data)
 
     def test_firmware_patch_is_checked_and_not_changed(self):
-        self.assertEqual(q.check_patch(tlv_file(1, b"abc")), tlv_file(1, b"abc"))
-        for data in (b"", settings(), tlv_file(1, b"abc")[:-1]):
+        self.assertEqual(q.check_patch(firmware_patch()), firmware_patch())
+        for data in (b"", settings(), firmware_patch()[:-1], tlv_file(1, b"abc"), firmware_patch(product=8),
+                     firmware_patch(rom=0x0100)):
             with self.assertRaises(ValueError):
                 q.check_patch(data)
 
@@ -103,7 +118,7 @@ class Package(unittest.TestCase):
 
     def make(self):
         with mock.patch.object(b, "patch_driver", side_effect=bytes):       # the real driver is Qualcomm's
-            return b.make_package(small_pe(), tlv_file(1, b"abc"), settings(), INF)
+            return b.make_package(small_pe(), firmware_patch(), settings(), INF)
 
     def test_package_is_complete_and_verifies(self):
         files = self.make()
@@ -123,7 +138,7 @@ class Package(unittest.TestCase):
 
     def run_main(self, folder, output):
         folder = Path(folder)
-        for name, data in (("d", small_pe()), ("p", tlv_file(1, b"abc")), ("s", settings())):
+        for name, data in (("d", small_pe()), ("p", firmware_patch()), ("s", settings())):
             (folder / name).write_bytes(data)
         with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
             return b.main(["--driver", str(folder / "d"), "--patch", str(folder / "p"),
@@ -137,6 +152,11 @@ class Package(unittest.TestCase):
             with mock.patch.object(b, "patch_driver", side_effect=bytes):
                 self.assertEqual(self.run_main(folder, output), 0)
             self.assertEqual(len(list(output.iterdir())), 6)
+            self.assertEqual({p.name for p in Path(folder).iterdir()}, {"d", "p", "s", "out"})
+            with mock.patch.object(b, "patch_driver", side_effect=bytes), \
+                    mock.patch.object(b, "check_package", side_effect=ValueError("bad")):
+                self.assertEqual(self.run_main(folder, Path(folder) / "failed"), 1)
+            self.assertFalse((Path(folder) / "failed").exists())            # nothing half done stays
             with self.assertRaises(SystemExit):                             # never overwrites
                 self.run_main(folder, output)
 

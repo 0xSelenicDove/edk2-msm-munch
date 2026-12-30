@@ -28,7 +28,7 @@ The PM8150L touch rails, `ldoc1` at 1.8 V and `ldoc10` at 3.2 V, are controlled 
 
 In ACPI, `touch_fts.asl` defines `MFTS0001` and exposes the SE4 registers and GPIO 39 page. After editing an `.asl` file, run *Build munch DSDT.aml* and commit the resulting `DSDT.aml`.
 
-The KMDF driver in `windows/munchfts` reads SE4 directly. It polls the FTS touch frame every 8 ms and sends up to 10 contacts through the Virtual HID Framework. Raw coordinates are in eighths of a pixel (0..8639 × 0..19199). The driver has no interrupt or sleep/resume handling, and the chip misses a narrow strip along the top edge.
+The KMDF driver in `windows/munchfts` reads SE4 directly. It polls the FTS touch frame every 8 ms and sends up to 10 contacts through the Virtual HID Framework. Raw coordinates are in eighths of a pixel (0..8639 × 0..19199). Touch works after sleep, although the driver has no interrupt or dedicated sleep/resume handling. The chip misses a narrow strip along the top edge.
 
 The *Build munchfts* workflow builds for ARM64 with the WDK from NuGet and test-signs the package. It produces `munchfts.sys`, `munchfts.inf`, `munchfts.cat` and the self-signed `munchfts-test.cer`.
 

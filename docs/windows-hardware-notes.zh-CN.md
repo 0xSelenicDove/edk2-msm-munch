@@ -29,7 +29,7 @@ Windows 通过标准 ACPI 电池和充电器接口读取 I2C 电量计。读数�
 
 `touch_fts.asl` 定义了 ACPI 设备 `MFTS0001`，并公开 SE4 寄存器和 GPIO 39 所在的页。改过任何 `.asl` 文件后，运行 *Build munch DSDT.aml*，再把生成的 `DSDT.aml` 提交到仓库。
 
-`windows/munchfts` 里的 KMDF 驱动直接访问 SE4，每 8 ms 读取一次 FTS 触摸帧，再通过 Virtual HID Framework 上报最多 10 个触点。原始坐标以 1/8 像素为单位（0..8639 × 0..19199）。驱动目前靠轮询，还没有处理中断和睡眠唤醒。芯片也不会上报屏幕最上沿一条窄区域内的触摸。
+`windows/munchfts` 里的 KMDF 驱动直接访问 SE4，每 8 ms 读取一次 FTS 触摸帧，再通过 Virtual HID Framework 上报最多 10 个触点。原始坐标以 1/8 像素为单位（0..8639 × 0..19199）。睡眠唤醒后触摸可正常使用，不过驱动目前靠轮询，没有处理中断，也没有专门的睡眠唤醒处理。芯片也不会上报屏幕最上沿一条窄区域内的触摸。
 
 *Build munchfts* 工作流用 NuGet 提供的 WDK 构建 ARM64 驱动并做测试签名。产物包括 `munchfts.sys`、`munchfts.inf`、`munchfts.cat` 和自签名证书 `munchfts-test.cer`。
 

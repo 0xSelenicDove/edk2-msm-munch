@@ -76,3 +76,70 @@ Windows 启动前，`MunchPcieDxe` 通过 RPMh 给 QCA6390 供电，并初始化
 驱动日志确认文件已加载。一次测试中连接速率没有变化，信号覆盖范围还没比较过。射频文件属于高通和小米，仓库里没有收录，请勿公开。
 
 初始化日志和早期测试结果见 [PCIe/Wi-Fi 调查笔记](pcie-wifi-experiment.zh-CN.md)（[英文原文](pcie-wifi-experiment.md)）。
+
+<a id="bluetooth-qca6390"></a>
+## 蓝牙（QCA6390）
+
+蓝牙已在测试机的 Windows 中可用（2026-12-29）：可以配对，可以一边联网播放音乐一边用蓝牙耳机收听，也可以用另一台设备上的通行密钥登录。重启和睡眠后，蓝牙都能恢复。可以同时连接两副耳机；第二副连接时，声音输出设备会消失几秒。
+
+耳机麦克风不可用。对于接在 UART 上的蓝牙，Windows 要求通话音频绕过蓝牙驱动，直接送到音频硬件。高通驱动通过 SLIMbus 把它送到音频处理器，而这台手机的音频处理器在 Windows 中没有可用的驱动。播放音乐不受影响。
+
+仓库里只有 Windows 所需的一部分。其余文件属于高通，不能在这里发布，因此没有现成的安装包。你可以自己准备这些文件，再用脚本在自己的电脑上生成安装包。
+
+| 部分 | 来源 |
+| :--- | :--- |
+| 供电、时钟和引脚 | 固件：`MunchBtDxe` |
+| 串口驱动 | 本仓库的 `windows/munchuart` |
+| 为 QCA6390 打过补丁的蓝牙驱动 `qcbtfmuart8250.sys` | 未收录。`windows/munchbt` 可为原版驱动打补丁 |
+| 芯片固件：一个补丁文件和一个参数文件（NVM） | 未收录。Android 的蓝牙分区中有这两个文件：`htbtfw20.tlv` 和 `htnv20.bin` |
+
+缺少这些文件时，Windows 会把芯片显示为未知设备，不影响其他功能。
+
+芯片的蓝牙部分接在 UART 上：QUP wrapper 0 的串行引擎 6，GPIO 16–19。高通自己的 UART 驱动依赖可用的 PEP。每次启动时，`MunchBtDxe` 会打开时钟、测试串行引擎、给芯片供电并拉高 GPIO 21 上的 `BT_EN`，然后发送 HCI Reset 和版本查询，把结果写到 ESP 上的 `\munch-bt.log`。芯片有应答时会保持通电，供 Windows 使用。
+
+`munchuart` 是基于 Windows 串口框架（SerCx2）的 KMDF 驱动，对应 `bluetooth.asl` 中的 `ACPI\MUAR0001`。芯片以 115200 波特率启动，随后高通驱动把速率切换到 3 Mbaud。这个串口驱动无法生成高通 INF 默认的 3.2 Mbaud。波特率、数据量、溢出（数据丢失）和线路错误会记录在 `C:\Windows\Temp\munchuart.log` 中。*Build munchuart and munchbtprobe* 工作流负责构建并做测试签名。`munchbtprobe` 是一个测试程序，在 Windows 中发送同样的两条命令。它只对应 `ACPI\MUBT0001`，使用前需要修改 `bluetooth.asl` 中 `BTH0` 的 `_HID`，并重新构建 `DSDT.aml`。
+
+驱动中需要修改的位置和相关设置来自 [elish 项目](https://github.com/dtpmilke/elish)，该项目已在小米平板 5 Pro 上让同款芯片正常工作。
+
+### 生成并安装蓝牙驱动
+
+需要包含 `MunchBtDxe` 的固件、已启用的[测试签名](https://github.com/0xSelenicDove/edk2-msm-munch/wiki/安装指南#bcd-配置)、已 root 的 Android，以及一台装有 Python 3.9 或更高版本的电脑。
+
+1. 下载高通原版驱动 [`qcbtfmuart8250.sys`](https://github.com/WOA-Project/windows_silicon_qcom_kona/blob/22221a09e02cb7054792427af60299b1c34d3c3e/Drivers/Bluetooth/BTFMUART/qcbtfmuart8250.sys)。脚本只接受这个版本。请保存到本仓库副本的 `windows/munchbt` 中，Git 会忽略该目录下的高通文件。
+2. 在已 root 的 Android 中复制 `/vendor/bt_firmware/image/htbtfw20.tlv` 和 `/vendor/bt_firmware/image/htnv20.bin`，放到同一目录。
+3. 在 `windows/munchbt` 中打开终端，安装唯一的依赖，然后生成安装包。遇到无法识别的文件时，脚本会停止。
+
+   ```
+   python -m pip install -r requirements.txt
+   python build_package.py --driver qcbtfmuart8250.sys --patch htbtfw20.tlv --settings htnv20.bin
+   ```
+
+4. 把生成的 `package` 文件夹复制到手机的 Windows 中，例如 `C:\munchbt`。再下载 *Build munchuart and munchbtprobe* 工作流的 `munchuart-arm64` 产物，把其中的文件复制到 `C:\munchuart`。
+5. 在管理员命令提示符中信任两个测试证书并安装驱动，先装串口驱动：
+
+   ```
+   certutil -addstore Root C:\munchuart\munchuart-test.cer
+   certutil -addstore TrustedPublisher C:\munchuart\munchuart-test.cer
+   pnputil /add-driver C:\munchuart\munchuart.inf /install
+   certutil -addstore Root C:\munchbt\munchbt-test.cer
+   certutil -addstore TrustedPublisher C:\munchbt\munchbt-test.cer
+   pnputil /add-driver C:\munchbt\munchbt.inf /install
+   ```
+
+6. 重启 Windows。
+
+脚本每次都会生成新的证书，不会保存私钥。安装包中含有高通的文件，请勿分享。如需撤销，先用 `pnputil /enum-drivers` 找到对应的两个 `oem*.inf`，分别运行 `pnputil /delete-driver oemNN.inf /uninstall`，然后重启。最后用 `certutil -delstore Root "munchbt test"` 和 `certutil -delstore TrustedPublisher "munchbt test"` 删除证书，并对 `"munchuart test"` 执行同样的操作。
+
+## 使用电池时的睡眠
+
+使用电池时，手机睡眠约 45 分钟后可能会自行关机。目前的睡眠只是浅度待机，每小时约耗电 7.5%。Windows 允许的上限是 5%，超出后就会休眠，而休眠在这台手机上会崩溃并报 `CLOCK_WATCHDOG_TIMEOUT`。接着充电器时不会出现这个问题。
+
+要避免 Windows 因此进入休眠，请在管理员命令提示符中运行：
+
+```
+powercfg /setdcvalueindex scheme_current sub_presence standbybudgetpercent 100
+powercfg /setdcvalueindex scheme_current sub_presence standbyreservetime 0
+powercfg /setactive scheme_current
+```
+
+修改后，测试机在睡眠中没有再关机（2026-12-29）。睡眠时仍会继续耗电；电量即将耗尽时，Windows 仍可能休眠并崩溃。如需撤销，把两个值改回 5 和 1200，再运行最后一条命令。

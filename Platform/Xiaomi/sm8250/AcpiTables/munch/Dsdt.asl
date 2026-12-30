@@ -33,6 +33,6 @@ DefinitionBlock("DSDT.AML", "DSDT", 0x02, "QCOMM ", "SDM850 ", 3)
         //
         // Bluetooth
         //
-        // Include("wcnss_bt.asl")
+        Include("bluetooth.asl")
    }
 }

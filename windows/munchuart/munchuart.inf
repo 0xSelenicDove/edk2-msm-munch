@@ -1,0 +1,56 @@
+;
+; munchuart.inf - serial port (QUP0 SE6) of the Bluetooth chip on Xiaomi munch (POCO F4)
+;
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = System
+ClassGuid   = {4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider    = %ManufacturerName%
+CatalogFile = munchuart.cat
+DriverVer   = 12/29/2026,1.0.1.0
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+munchuart.sys = 1,,
+
+[Manufacturer]
+%ManufacturerName% = Standard,NTarm64.10.0...16299
+
+[Standard.NTarm64.10.0...16299]
+%DeviceDesc% = MunchUart_Device, ACPI\MUAR0001
+
+[MunchUart_Device.NT]
+CopyFiles = MunchUart_Files
+
+[MunchUart_Files]
+munchuart.sys
+
+[MunchUart_Device.NT.Services]
+AddService = munchuart, 0x00000002, MunchUart_Service
+
+[MunchUart_Service]
+DisplayName   = %ServiceDesc%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %13%\munchuart.sys
+Dependencies  = SerCx2
+
+[MunchUart_Device.NT.Wdf]
+KmdfService = munchuart, MunchUart_Wdf
+
+[MunchUart_Wdf]
+KmdfLibraryVersion = 1.15
+
+[Strings]
+ManufacturerName = "munch"
+DiskName         = "munchuart install disk"
+DeviceDesc       = "Bluetooth serial port (GENI UART)"
+ServiceDesc      = "munchuart serial port driver"

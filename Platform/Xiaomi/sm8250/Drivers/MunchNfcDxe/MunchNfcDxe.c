@@ -279,11 +279,13 @@ EnableClocks (
 }
 
 /**
-  Run serial engine 1 from the 19.2 MHz crystal.
+  Set the clock source of serial engine 1 to the 19.2 MHz crystal.
 
   Force FALSE: leave hardware rate switching (DFS) as the bootloader set it, like the battery
-  code in battery.asl.  Force TRUE: switch it off and keep the clock source on, like MunchBtDxe.
-  Switching DFS off without ROOT_EN left the engine stuck in its first command.
+  code in battery.asl.  If DFS is on, the rate then comes from "level0" instead.
+  Force TRUE: switch DFS off and keep the clock source on, like MunchBtDxe.
+  The first run switched DFS off without ROOT_EN, and the engine's first command never finished.
+  A missing clock is the suspected cause, not a proven one.
 **/
 STATIC
 BOOLEAN
@@ -315,7 +317,7 @@ SetEngineClock (
     }
     MicroSecondDelay (10);
   }
-  NfcLog ("  se1 clock source did not update: stopping\r\n");
+  NfcLog ("  se1 clock source did not update\r\n");
   return FALSE;
 }
 
@@ -606,9 +608,11 @@ ChipAliveTest (
           MmioRead32 (PIN_IRQ), MmioRead32 (PIN_IRQ + PIN_IO), MmioRead32 (PIN_CLKREQ), MmioRead32 (PIN_CLKREQ + PIN_IO));
   LogFlush ();
 
-  if (!EnableClocks () || !SetEngineClock (FALSE)) {
+  if (!EnableClocks ()) {
     return;
   }
+  // If this fails, the later attempts still force the clock on.
+  SetEngineClock (FALSE);
   NfcLog ("  next: first access to serial engine 1\r\n");
   LogFlush ();
   if (!I2cInit ()) {
@@ -626,8 +630,11 @@ ChipAliveTest (
 
   Alive = FALSE;
   for (Attempt = 1; (Attempt <= NFC_ATTEMPTS) && !Alive; Attempt++) {
-    if ((Attempt == NFC_FORCED_CLOCK_FROM) && (!SetEngineClock (TRUE) || !I2cInit ())) {
-      break;
+    if (Attempt == NFC_FORCED_CLOCK_FROM) {
+      LogFlush ();
+      if (!SetEngineClock (TRUE) || !I2cInit ()) {
+        break;
+      }
     }
     PinOutput (PIN_VEN, FALSE);
     MicroSecondDelay (NFC_VEN_DELAY_US);

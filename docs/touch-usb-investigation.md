@@ -115,7 +115,7 @@ Windows raises 0xA0 with `0xBEEF, 0x8003, <PSCI function>, <return value>` when 
 - The numbers were read from the screen; there is no dump of this one. The kernel code fits: Windows asks PSCI_FEATURES at boot, the secure firmware says MEM_PROTECT exists, so Windows calls it as the last shutdown step and treats any error as fatal.
 - This explains why disabling C3, then C3+C4, changed nothing here. The answer comes from Qualcomm's signed secure firmware, so there is no known ACPI fix. The file system stays clean.
 - Measured from UEFI (2026-12-30): PSCI 1.1 over SMC lists MEM_PROTECT as supported, but `MEM_PROTECT(0)` returns -1. The first PSCI call over HVC hangs the phone, so do not set the HVC bit in the FADT's ARM boot flags.
-- Hibernation used to crash earlier, with `CLOCK_WATCHDOG_TIMEOUT` (0x101): the firmware had no FACS table, so Windows read physical address 0. `Facs.dsl` fixes that. A dump from 2026-12-29 shows hibernation now reaches the same MEM_PROTECT call, after the image-writing steps report success. Windows still does not resume (0xC0000001 or 0xC0000225); whether the 0xA0 causes that is not known.
+- Hibernation used to crash earlier, with `CLOCK_WATCHDOG_TIMEOUT` (0x101): the firmware had no FACS table, so Windows read physical address 0. `Facs.dsl` fixes that. A dump from 2026-12-29 shows hibernation now reaches the same MEM_PROTECT call, after the image-writing steps report success. Resuming also needed an SMBIOS table; see [the hibernation notes](hibernation-investigation.md#resuming-works-with-the-restart-setting).
 
 ## Touch firmware bring-up (branch `feat/munch-touch`, not merged)
 

@@ -90,13 +90,22 @@ reg add "HKLM\SYSTEM\CurrentControlSet\Control\CrashControl" /v CrashDumpEnabled
 
 Windows then saves no dump for any other crash. Note the old value first, so you can set it back.
 
+**Shut down with Fast Startup (2026-12-30).** Fast Startup saves part of Windows to the hibernation file, so Shut down goes the same way as hibernating. Restart does not use it, and still ends in a blue screen.
+
+| Crash dumps | Next start after Shut down |
+| :--- | :--- |
+| Kernel dump | Fresh start (boot type `0x0`), an error line behind the Windows logo, `0xA0` with first parameter `0xAA64` in the log, and a new dump |
+| Off | Fast Startup worked (boot type `0x1`), no crash report |
+
+Writing the dump probably spoils the saved image. No blue screen was visible at Shut down. With dumps off, the log cannot show whether the crash still happens. The error line is visible only with the `codes` option on.
+
 **After resuming,** Wi-Fi, Bluetooth, USB, NFC and touch all work (2026-12-30).
 
 **Not tested yet:**
 
 - Windows hibernating by itself on battery.
 - Hibernating with a lot of memory in use, or many times in a row.
-- The SMBIOS fix with crash dumps on.
+- Hibernating, not shutting down, with the SMBIOS fix and crash dumps on. Expect to lose the session.
 
 To repeat the test with the restart setting:
 

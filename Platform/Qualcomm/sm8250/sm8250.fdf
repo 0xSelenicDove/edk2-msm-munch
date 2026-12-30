@@ -201,7 +201,12 @@ READ_LOCK_STATUS   = TRUE
   # Simple Init GUI (Disabled for Direct Windows / UEFI BDS Boot)
   #
   # INF src/main/SimpleInitMain.inf
-  # INF src/kernelfdt/KernelFdtDxe.inf
+
+  #
+  # PlatformSmbiosDxe does not start without this driver. With no SMBIOS table, Windows
+  # cannot resume from hibernation (0xC0000225).
+  #
+  INF src/kernelfdt/KernelFdtDxe.inf
 
 !if $(AB_SLOTS_SUPPORT) == TRUE
   INF GPLDrivers/Drivers/BootSlotDxe/BootSlotDxe.inf

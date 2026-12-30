@@ -46,6 +46,9 @@ jobs:
           submodules: recursive
           fetch-depth: 1
 
+      - name: Test the release scripts
+        run: tools/test-package-drivers.sh
+
       - name: Configure Fast Azure Mirror & Install dependencies
         run: |
           sudo sed -i 's|http://archive.ubuntu.com/ubuntu/|http://azure.archive.ubuntu.com/ubuntu/|g' /etc/apt/sources.list
@@ -112,10 +115,8 @@ jobs:
           pattern: munch*-arm64
           path: builds
 
-      - name: Test the packaging and zip the drivers
-        run: |
-          tools/test-package-drivers.sh
-          tools/package-drivers.sh builds drivers
+      - name: Zip the drivers
+        run: tools/package-drivers.sh builds drivers
 
       - uses: actions/upload-artifact@v4
         with:

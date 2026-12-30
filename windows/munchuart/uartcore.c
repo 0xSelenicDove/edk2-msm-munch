@@ -134,7 +134,7 @@ unsigned int UartPackWord(const unsigned char *Data, unsigned int Length)
 
 void UartReportReset(UART_REPORT *Report)
 {
-    Report->SeenErrors = 0;
+    Report->LoggedErrors = 0;
     Report->NextBytes = UART_REPORT_FIRST_BYTES;
     Report->ErrorLinesLeft = UART_REPORT_MAX_ERRORS;
 }
@@ -143,12 +143,12 @@ int UartReportDue(UART_REPORT *Report, unsigned int Errors, unsigned int Bytes)
 {
     int Due = 0;
 
-    if (Errors != Report->SeenErrors) {
-        Report->SeenErrors = Errors;
+    if (Errors != Report->LoggedErrors && (Report->ErrorLinesLeft != 0 || Errors / 2 >= Report->LoggedErrors)) {
+        Report->LoggedErrors = Errors;
         if (Report->ErrorLinesLeft != 0) {
             Report->ErrorLinesLeft--;
-            Due = 1;
         }
+        Due = 1;
     }
     while (Report->NextBytes != 0 && Bytes >= Report->NextBytes) {
         Report->NextBytes = (Report->NextBytes > 0xFFFFFFFFU / UART_REPORT_GROWTH)

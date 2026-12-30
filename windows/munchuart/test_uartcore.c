@@ -117,8 +117,10 @@ static void TestReport(void)
     for (I = 1; I <= 1000; I++) {
         Lines += UartReportDue(&R, I, 0) ? 1U : 0U;
     }
-    CHECK(Lines == UART_REPORT_MAX_ERRORS);                             // a bad line cannot fill the disk
-    CHECK(UartReportDue(&R, 1000, UART_REPORT_FIRST_BYTES));            // the amount is still reported
+    CHECK(Lines == UART_REPORT_MAX_ERRORS + 5);                         // then at 40, 80, 160, 320, 640
+    CHECK(!UartReportDue(&R, 1279, 0));
+    CHECK(UartReportDue(&R, 1280, 0));                                  // late errors still show
+    CHECK(UartReportDue(&R, 1280, UART_REPORT_FIRST_BYTES));            // the amount is still reported
 
     UartReportReset(&R);
     CHECK(UartReportDue(&R, 0, 0xFFFFFFFFU));                           // ends, although the next step overflows

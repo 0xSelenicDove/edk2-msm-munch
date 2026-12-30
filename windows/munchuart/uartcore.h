@@ -55,15 +55,15 @@ typedef struct {
     UART_RTS_MODE Rts;
 } UART_FLOW;
 
-// Decides when the traffic counters are worth a line in the log: at each new error (a limited number
-// of times) and when the received bytes pass 64 KB, 256 KB, 1 MB ... so that no error lines means
+// Decides when the traffic counters are worth a line in the log: at each new error, after a number
+// of those only when the errors have doubled, and when the received bytes pass 64 KB, 256 KB, 1 MB ... so that no error lines means
 // "no errors in that many bytes".
 #define UART_REPORT_FIRST_BYTES   0x10000U
 #define UART_REPORT_GROWTH        4U
 #define UART_REPORT_MAX_ERRORS    20U
 
 typedef struct {
-    unsigned int SeenErrors;
+    unsigned int LoggedErrors;
     unsigned int NextBytes;                 // 0: no further lines for the amount
     unsigned int ErrorLinesLeft;
 } UART_REPORT;

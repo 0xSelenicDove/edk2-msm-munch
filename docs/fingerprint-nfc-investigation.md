@@ -2,7 +2,7 @@
 
 **English** | [简体中文](fingerprint-nfc-investigation.zh-CN.md)
 
-Notes from the 2026-12-28 source review, updated with the phone test of 2026-12-29. The NFC chip answers from the firmware. A Windows driver, `munchnfc`, is written and builds, but it has not run on the phone yet.
+Notes from the 2026-12-28 source review, updated with the phone test of 2026-12-29. NFC works in Windows with the `munchnfc` driver: a FIDO2 security key registers and signs in over NFC.
 
 ## NFC
 
@@ -29,10 +29,11 @@ Windows on the test phone already has `NfcCx0102` registered. Microsoft's NFC cl
 The touchscreen uses serial engine 4 on the same QUP wrapper. The clock setup and register access in `MunchTouchDxe` and `munchfts` are a starting point for the NFC driver.
 
 ### Plan
-1. The firmware probe (`MunchNfcDxe`) enables the serial engine 1 clock, configures the pins, and pulses VEN. It sends NCI `CORE_RESET` (`20 00 01 00`, keep configuration) and `CORE_INIT`, and logs replies to `\munch-nfc.log` on the ESP. **Done, the chip answers (2026-12-29).** It speaks NCI 2.0 and accepts both commands with status 0. Its reset notification is `60 00 0A 02 00 20 04 05 01 A4 01 10 60` (manufacturer 4, NXP; firmware 01.10.60). Leave the engine's hardware rate switching (DFS) on: a first version that turned it off without forcing the clock on got stuck in its first I2C command. Reading a tag has not been tried yet.
-2. An ACPI device (`MNFC0001`, `nfc.asl`) gives Windows the serial engine's registers and the enable, download and interrupt pins. It stays hidden if the firmware left the engine's clocks off, because touching the engine then would hang the phone. **Written, not tested on the phone.**
-3. `munchnfc` (`windows/munchnfc`) is a UMDF 2 client for NfcCx. This port has no Windows I2C or GPIO driver, so it maps the registers itself and polls the interrupt pin. No kernel helper is needed. **Written and built in CI, not tested on the phone.**
-4. Install both on the phone and read a simple tag.
+1. The firmware probe (`MunchNfcDxe`) enables the serial engine 1 clock, configures the pins, and pulses VEN. It sends NCI `CORE_RESET` (`20 00 01 00`, keep configuration) and `CORE_INIT`, and logs replies to `\munch-nfc.log` on the ESP. **Done, the chip answers (2026-12-29).** It speaks NCI 2.0 and accepts both commands with status 0. Its reset notification is `60 00 0A 02 00 20 04 05 01 A4 01 10 60` (manufacturer 4, NXP; firmware 01.10.60). Leave the engine's hardware rate switching (DFS) on: a first version that turned it off without forcing the clock on got stuck in its first I2C command.
+2. An ACPI device (`MNFC0001`, `nfc.asl`) gives Windows the serial engine's registers and the enable, download and interrupt pins. It stays hidden if the firmware left the engine's clocks off, because touching the engine then would hang the phone. **Done, works on the phone.**
+3. `munchnfc` (`windows/munchnfc`) is a UMDF 2 client for NfcCx. This port has no Windows I2C or GPIO driver, so it maps the registers itself and polls the interrupt pin. No kernel helper is needed. **Done, works on the phone.**
+4. Install both on the phone and try them. **Done (2026-12-29).** On webauthn.io, a FIDO2 security key with a PIN completed both registration and authentication over NFC. The chip therefore gets its radio clock without Android.
+5. Test ordinary NDEF tags, sleep and resume.
 
 ### The Windows driver
 
@@ -43,7 +44,7 @@ The touchscreen uses serial engine 4 on the same QUP wrapper. The clock setup an
 - The `Build munchnfc` workflow makes a test-signed package. It needs firmware with the `MNFC0001` device, Windows test signing, and `munchnfc-test.cer` in the machine's Trusted Root and Trusted Publishers stores. Then run `pnputil /add-driver munchnfc.inf /install`.
 
 ### Unknown
-- Whether the chip gets its reference clock for the radio without Android. It has power and answers commands, but reading a tag has not been tried.
+- Ordinary NDEF tags, such as stickers. Only a FIDO2 key has been tried.
 - Sleep and resume.
 - Contactless payments need the secure element and wallet support. This investigation covers NFC tags.
 

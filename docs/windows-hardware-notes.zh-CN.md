@@ -34,8 +34,9 @@ Windows 通过标准 ACPI 电池和充电器接口读取 I2C 电量计。读数�
 *Build munchfts* 工作流用 NuGet 提供的 WDK 构建 ARM64 驱动并做测试签名。产物包括 `munchfts.sys`、`munchfts.inf`、`munchfts.cat` 和自签名证书 `munchfts-test.cer`。
 
 1. 按 [BCD 配置](https://github.com/0xSelenicDove/edk2-msm-munch/wiki/安装指南#bcd-配置)启用测试签名。
-2. 将 `munchfts-test.cer` 导入「受信任的根证书颁发机构」和「受信任的发布者」。
-3. 在管理员命令提示符中运行 `pnputil /add-driver munchfts.inf /install`，然后重启。INF 会把 `vhf` 加为下层筛选驱动。
+2. 从 v1.1.0 版本下载 [`munchfts-arm64.zip`](https://github.com/0xSelenicDove/edk2-msm-munch/releases/download/munch-v1.1.0/munchfts-arm64.zip) 并解压。
+3. 将 `munchfts-test.cer` 导入「受信任的根证书颁发机构」和「受信任的发布者」。
+4. 在管理员命令提示符中进入解压后的文件夹，运行 `pnputil /add-driver munchfts.inf /install`，然后重启。INF 会把 `vhf` 加为下层筛选驱动。
 
 驱动日志在 `C:\Windows\Temp\munchfts.log`。
 
@@ -80,7 +81,7 @@ Windows 启动前，`MunchPcieDxe` 通过 RPMh 给 QCA6390 供电，并初始化
 <a id="bluetooth-qca6390"></a>
 ## 蓝牙（QCA6390）
 
-蓝牙已在测试机的 Windows 中可用（2026-12-29）：可以配对，可以一边联网播放音乐一边用蓝牙耳机收听，也可以用另一台设备上的通行密钥登录。重启和睡眠后，蓝牙都能恢复。可以同时连接两副耳机；第二副连接时，声音输出设备会消失几秒。
+蓝牙已在测试机的 Windows 中可用（2026-12-29）：可以配对，可以一边联网播放音乐一边用蓝牙耳机收听，可以使用蓝牙鼠标，也可以用另一台设备上的通行密钥登录。重启和睡眠后，蓝牙都能恢复。可以同时连接两副耳机；第二副连接时，声音输出设备会消失几秒。
 
 耳机麦克风不可用。对于接在 UART 上的蓝牙，Windows 要求通话音频绕过蓝牙驱动，直接送到音频硬件。高通驱动通过 SLIMbus 把它送到音频处理器，而这台手机的音频处理器在 Windows 中没有可用的驱动。播放音乐不受影响。
 
@@ -103,7 +104,7 @@ Windows 启动前，`MunchPcieDxe` 通过 RPMh 给 QCA6390 供电，并初始化
 
 ### 生成并安装蓝牙驱动
 
-需要包含 `MunchBtDxe` 的固件、已启用的[测试签名](https://github.com/0xSelenicDove/edk2-msm-munch/wiki/安装指南#bcd-配置)、已 root 的 Android，以及一台装有 Python 3.9 或更高版本的电脑。
+需要 v1.1.0 或更高版本的固件、已启用的[测试签名](https://github.com/0xSelenicDove/edk2-msm-munch/wiki/安装指南#bcd-配置)、已 root 的 Android，以及一台装有 Python 3.9 或更高版本的电脑。
 
 1. 下载高通原版驱动 [`qcbtfmuart8250.sys`](https://github.com/WOA-Project/windows_silicon_qcom_kona/blob/22221a09e02cb7054792427af60299b1c34d3c3e/Drivers/Bluetooth/BTFMUART/qcbtfmuart8250.sys)。脚本只接受这个版本。请保存到本仓库副本的 `windows/munchbt` 中，Git 会忽略该目录下的高通文件。
 2. 在已 root 的 Android 中复制 `/vendor/bt_firmware/image/htbtfw20.tlv` 和 `/vendor/bt_firmware/image/htnv20.bin`，放到同一目录。
@@ -114,7 +115,7 @@ Windows 启动前，`MunchPcieDxe` 通过 RPMh 给 QCA6390 供电，并初始化
    python build_package.py --driver qcbtfmuart8250.sys --patch htbtfw20.tlv --settings htnv20.bin
    ```
 
-4. 把生成的 `package` 文件夹复制到手机的 Windows 中，例如 `C:\munchbt`。再下载 *Build munchuart and munchbtprobe* 工作流的 `munchuart-arm64` 产物，把其中的文件复制到 `C:\munchuart`。
+4. 把生成的 `package` 文件夹复制到手机的 Windows 中，例如 `C:\munchbt`。再从 v1.1.0 版本下载 [`munchuart-arm64.zip`](https://github.com/0xSelenicDove/edk2-msm-munch/releases/download/munch-v1.1.0/munchuart-arm64.zip)，把其中的文件解压到 `C:\munchuart`。
 5. 在管理员命令提示符中信任两个测试证书并安装驱动，先装串口驱动：
 
    ```

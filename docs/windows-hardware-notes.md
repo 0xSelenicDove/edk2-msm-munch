@@ -33,8 +33,9 @@ The KMDF driver in `windows/munchfts` reads SE4 directly. It polls the FTS touch
 The *Build munchfts* workflow builds for ARM64 with the WDK from NuGet and test-signs the package. It produces `munchfts.sys`, `munchfts.inf`, `munchfts.cat` and the self-signed `munchfts-test.cer`.
 
 1. Enable test signing with the [BCD configuration](https://github.com/0xSelenicDove/edk2-msm-munch/wiki/Installation#bcd-configuration).
-2. Import `munchfts-test.cer` into *Trusted Root* and *Trusted Publishers*.
-3. Run `pnputil /add-driver munchfts.inf /install` from an elevated prompt, then restart. The INF adds `vhf` as a lower filter.
+2. Download [`munchfts-arm64.zip`](https://github.com/0xSelenicDove/edk2-msm-munch/releases/download/munch-v1.1.0/munchfts-arm64.zip) from release v1.1.0 and extract it.
+3. Import `munchfts-test.cer` into *Trusted Root* and *Trusted Publishers*.
+4. In the extracted folder, run `pnputil /add-driver munchfts.inf /install` from an elevated prompt, then restart. The INF adds `vhf` as a lower filter.
 
 The driver log is at `C:\Windows\Temp\munchfts.log`.
 
@@ -78,7 +79,7 @@ See the [PCIe/Wi-Fi investigation](pcie-wifi-experiment.md) for the bring-up log
 
 ## Bluetooth (QCA6390)
 
-Bluetooth works in Windows on the test phone (2026-12-29): pairing, headset audio while streaming music from the internet, and signing in with a passkey from another device. It also comes back after a restart and after sleep. Two headsets can be connected at once; the sound outputs disappear for a few seconds while the second one connects.
+Bluetooth works in Windows on the test phone (2026-12-29): pairing, headset audio while streaming music from the internet, a mouse, and signing in with a passkey from another device. It also comes back after a restart and after sleep. Two headsets can be connected at once; the sound outputs disappear for a few seconds while the second one connects.
 
 Headset microphones do not work. For Bluetooth on a UART, Windows requires that call audio bypasses the Bluetooth driver and goes straight to the audio hardware. Qualcomm's driver sends it over SLIMbus to the audio processor, which has no working Windows driver on this phone. Music is not affected.
 
@@ -101,7 +102,7 @@ The places to patch in the driver and the settings came from the [elish project]
 
 ### Build and install the Bluetooth driver
 
-You need firmware that contains `MunchBtDxe`, [test signing](https://github.com/0xSelenicDove/edk2-msm-munch/wiki/Installation#bcd-configuration), a rooted Android and a computer with Python 3.9 or later.
+You need firmware v1.1.0 or later, [test signing](https://github.com/0xSelenicDove/edk2-msm-munch/wiki/Installation#bcd-configuration), a rooted Android and a computer with Python 3.9 or later.
 
 1. Get Qualcomm's original driver, [`qcbtfmuart8250.sys`](https://github.com/WOA-Project/windows_silicon_qcom_kona/blob/22221a09e02cb7054792427af60299b1c34d3c3e/Drivers/Bluetooth/BTFMUART/qcbtfmuart8250.sys). The script accepts only this version. Save it in `windows/munchbt` in your copy of this repository; Git ignores Qualcomm's files there.
 2. From rooted Android, copy `/vendor/bt_firmware/image/htbtfw20.tlv` and `/vendor/bt_firmware/image/htnv20.bin` to the same folder.
@@ -112,7 +113,7 @@ You need firmware that contains `MunchBtDxe`, [test signing](https://github.com/
    python build_package.py --driver qcbtfmuart8250.sys --patch htbtfw20.tlv --settings htnv20.bin
    ```
 
-4. Copy the new `package` folder to Windows on the phone, for example to `C:\munchbt`. Get the `munchuart-arm64` artifact of the *Build munchuart and munchbtprobe* workflow and copy its files to `C:\munchuart`.
+4. Copy the new `package` folder to Windows on the phone, for example to `C:\munchbt`. Download [`munchuart-arm64.zip`](https://github.com/0xSelenicDove/edk2-msm-munch/releases/download/munch-v1.1.0/munchuart-arm64.zip) from release v1.1.0 and extract its files to `C:\munchuart`.
 5. In an elevated Command Prompt, trust the two test certificates and install the drivers, the serial port first:
 
    ```

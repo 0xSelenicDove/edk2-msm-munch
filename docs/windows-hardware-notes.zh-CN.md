@@ -74,7 +74,7 @@ Windows 启动前，`MunchPcieDxe` 通过 RPMh 给 QCA6390 供电，并初始化
 <a id="bluetooth-qca6390"></a>
 ## 蓝牙（QCA6390）
 
-蓝牙已在测试机的 Windows 中可用（2026-12-29）：可以配对，可以一边联网播放音乐一边用蓝牙耳机收听，也可以用另一台设备上的通行密钥登录。重启后以及短短几秒的睡眠后，蓝牙都能恢复。长时间睡眠还没测试。
+蓝牙已在测试机的 Windows 中可用（2026-12-29）：可以配对，可以一边联网播放音乐一边用蓝牙耳机收听，也可以用另一台设备上的通行密钥登录。重启和睡眠后，蓝牙都能恢复。可以同时连接两副耳机；第二副连接时，声音输出设备会消失几秒。
 
 耳机麦克风不可用。对于接在 UART 上的蓝牙，Windows 要求通话音频绕过蓝牙驱动，直接送到音频硬件。高通驱动通过 SLIMbus 把它送到音频处理器，而这台手机的音频处理器在 Windows 中没有可用的驱动。播放音乐不受影响。
 
@@ -123,3 +123,17 @@ Windows 启动前，`MunchPcieDxe` 通过 RPMh 给 QCA6390 供电，并初始化
 6. 重启 Windows。
 
 脚本每次都会生成新的证书，不会保存私钥。安装包中含有高通的文件，请勿分享。如需撤销，先用 `pnputil /enum-drivers` 找到对应的两个 `oem*.inf`，分别运行 `pnputil /delete-driver oemNN.inf /uninstall`，然后重启。最后用 `certutil -delstore Root "munchbt test"` 和 `certutil -delstore TrustedPublisher "munchbt test"` 删除证书，并对 `"munchuart test"` 执行同样的操作。
+
+## 使用电池时的睡眠
+
+使用电池时，手机睡眠约 45 分钟后可能会自行关机。目前的睡眠只是浅度待机，每小时约耗电 7.5%。Windows 允许的上限是 5%，超出后就会休眠，而休眠在这台手机上会崩溃并报 `CLOCK_WATCHDOG_TIMEOUT`。接着充电器时不会出现这个问题。
+
+要避免 Windows 因此进入休眠，请在管理员命令提示符中运行：
+
+```
+powercfg /setdcvalueindex scheme_current sub_presence standbybudgetpercent 100
+powercfg /setdcvalueindex scheme_current sub_presence standbyreservetime 0
+powercfg /setactive scheme_current
+```
+
+修改后，测试机在睡眠中没有再关机（2026-12-29）。睡眠时仍会继续耗电；电量即将耗尽时，Windows 仍可能休眠并崩溃。如需撤销，把两个值改回 5 和 1200，再运行最后一条命令。

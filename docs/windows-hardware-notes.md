@@ -72,7 +72,7 @@ See the [PCIe/Wi-Fi investigation](pcie-wifi-experiment.md) for the bring-up log
 
 ## Bluetooth (QCA6390)
 
-Bluetooth works in Windows on the test phone (2026-12-29): pairing, headset audio while streaming music from the internet, and signing in with a passkey from another device. It also came back after a restart and after a few seconds of sleep. Longer sleep still needs testing.
+Bluetooth works in Windows on the test phone (2026-12-29): pairing, headset audio while streaming music from the internet, and signing in with a passkey from another device. It also comes back after a restart and after sleep. Two headsets can be connected at once; the sound outputs disappear for a few seconds while the second one connects.
 
 Headset microphones do not work. For Bluetooth on a UART, Windows requires that call audio bypasses the Bluetooth driver and goes straight to the audio hardware. Qualcomm's driver sends it over SLIMbus to the audio processor, which has no working Windows driver on this phone. Music is not affected.
 
@@ -121,3 +121,17 @@ You need firmware that contains `MunchBtDxe`, [test signing](https://github.com/
 6. Restart Windows.
 
 The script makes a new certificate each time and never saves its private key. The package contains Qualcomm's files, so do not share it. To undo the installation, find the two `oem*.inf` names with `pnputil /enum-drivers`, remove each with `pnputil /delete-driver oemNN.inf /uninstall`, and restart. Then remove the certificates with `certutil -delstore Root "munchbt test"` and `certutil -delstore TrustedPublisher "munchbt test"`, and the same for `"munchuart test"`.
+
+## Sleep on battery
+
+On battery, the phone can turn itself off after about 45 minutes of sleep. Sleep here is light standby and uses about 7.5% of the battery per hour. Windows allows 5%, then hibernates, and hibernating crashes on this phone with `CLOCK_WATCHDOG_TIMEOUT`. This does not happen on the charger.
+
+To keep Windows from hibernating for this reason, run these commands in an elevated Command Prompt:
+
+```
+powercfg /setdcvalueindex scheme_current sub_presence standbybudgetpercent 100
+powercfg /setdcvalueindex scheme_current sub_presence standbyreservetime 0
+powercfg /setactive scheme_current
+```
+
+With these settings the test phone stayed on (2026-12-29). It keeps using battery while it sleeps, and Windows can still hibernate and crash when the battery is almost empty. To undo the change, set the values to 5 and 1200 and run the last command again.

@@ -16,5 +16,5 @@ typedef bool STREAM_CHECK(void);
 bool StreamStart(void);
 bool StreamPlay(STREAM_FILL *Fill, STREAM_CHECK *Check);
 void StreamStop(void);
-// The memory stays after StreamStop.  The audio processor may use it until it is off, so only after AdspStop.
+// The buffer stays after StreamStop.  Only after AdspStop, in case the audio processor did not let go of it.
 void StreamFree(void);

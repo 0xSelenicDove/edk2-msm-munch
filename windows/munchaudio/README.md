@@ -1,21 +1,37 @@
 # munchaudio - built-in sound on munch (work in progress)
 
-There is no sound device in Windows yet. So far this folder holds `munchadsp`, a test driver that runs once:
+This folder holds two drivers for the two built-in speakers. Use one at a time:
 
-1. starts the audio processor (ADSP) with the phone's own firmware and waits for its audio service,
-2. sets up the two speaker amps (TFA9874, I2C 0x34 and 0x35): booster off, gain at a quarter of the default,
-3. plays a two-second quiet tune from Windows memory: three notes on the top speaker, three on the bottom one, then one
-   on both,
-4. switches the amps and the audio processor off again.
+- `munchaudio`: the Windows sound device, with volume and mute. **Built, not tried on the phone yet.**
+- `munchadsp`: a test that runs once and plays a two-second quiet tune. All seven notes were heard on 2026-12-30.
 
-On the phone (2026-12-30) both speakers have played beeps that the ADSP made itself. The tune from
-memory plays, too: all seven notes. `ampsetup.c` refuses to switch an amp on with the booster on or a high gain, because there is no speaker
-protection yet. Nothing is flashed.
+Both start the audio processor (ADSP) with the phone's own firmware and set up the two speaker amps (TFA9874, I2C 0x34
+and 0x35). `ampsetup.c` refuses to switch an amp on with the booster on or a high gain, because there is no speaker
+protection yet. Nothing is flashed. The microphones do not work yet.
 
-While the test runs, the ADSP can reach all memory below 4 GB (`smmucore.c`). That entry of the memory protection unit is
-put back at the end. A real driver should let it reach the sound buffer only.
+While sound plays, the ADSP can reach all memory below 4 GB (`smmucore.c`). That entry of the memory protection unit is
+put back afterwards. Letting it reach the sound buffer only is still to do.
 
-## Run it
+## Install the sound device
+
+You need `adsp.mdt` and `adsp.b00`, `adsp.b01`, ... from your own phone (`/vendor/firmware_mnt/image`, needs root) in a
+folder `adsp` next to the driver files, and test signing. In an administrator PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File munchaudio-setup.ps1 install
+```
+
+`remove` instead of `install` takes it off again. The log is `C:\Windows\Temp\munch-audio-driver.log`.
+
+If Windows crashes while the driver starts the hardware, the driver stays off after the restart and Device Manager shows
+code 10. `retry` instead of `install` lets it try again.
+
+- One stream, 48 kHz, 16 bit, stereo. Windows converts everything else.
+- The speakers and the memory access go off 3 seconds after the last sound. The ADSP keeps running until Windows
+  hibernates, shuts down or stops the driver, and starts again with the next sound.
+- The sound is 80 ms behind.
+
+## Run the test
 
 The ADSP firmware belongs to Qualcomm and Xiaomi and is not in this repository. Copy `adsp.mdt` and `adsp.b00`,
 `adsp.b01`, ... from your own phone (`/vendor/firmware_mnt/image`, needs root) into a folder `adsp` next to
@@ -26,13 +42,16 @@ The log is copied next to the script as `munch-audio.log`.
 
 | File | Purpose |
 |---|---|
-| `munchadsp.c` | the test itself |
+| `adapter.cpp`, `wave.cpp`, `topology.cpp` | the sound device as Windows sees it |
+| `playback.c` | the thread that feeds the ADSP and switches the hardware on and off |
+| `guard.c` | keeps a crashing driver from starting again |
+| `munchadsp.c` | the test |
 | `speakers.c` | amps and the link to them |
 | `stream.c` | sound from Windows memory to the ADSP |
 | `ampbus.c` | I2C to the amps over two pins |
 | `adsp.c` | start and stop, packets to the audio services |
 | `firmwarecalls.c`, `smc.asm` | secure firmware, power controller, supply votes |
-| `smemcore`, `smp2pcore`, `glinkcore`, `mdtcore`, `ampcore`, `ampsetup`, `afecore`, `streamcore`, `tunecore`, `smmucore` | logic without hardware access; `run-tests.sh` tests it |
+| `smemcore`, `smp2pcore`, `glinkcore`, `mdtcore`, `ampcore`, `ampsetup`, `afecore`, `streamcore`, `tunecore`, `smmucore`, `playcore` | logic without hardware access; `run-tests.sh` tests it |
 
 ## Credits
 

@@ -91,15 +91,13 @@ static bool OpenMemory(void)
     return true;
 }
 
-// Asked before every stream: the entry may be gone after the phone slept.
+// Only while a stream is open.  StreamStop takes it back.
 static bool AllowMemory(void)
 {
     SMMU_PASS Pass;
     bool      Allowed = SmmuAllow(&mSmmuIo, ADSP_STREAM_ID, &Pass);
 
-    if (Pass.Changed || !mPass.Changed) {
-        mPass = Pass;                           // else: still our own entry, keep what it replaced
-    }
+    mPass = Pass;
     LogF("result: memory access %s, buffer 0x%llx, entry %u was 0x%08x 0x%08x, %s, bank at 0x%x",
          Allowed ? "ALLOWED" : "not allowed", mBufferAddress, Pass.Entry, Pass.OldMatch, Pass.OldRoute,
          Pass.Changed ? "changed" : "not changed", Pass.BankOffset);
@@ -231,13 +229,15 @@ void StreamStop(void)
     mDeviceOpen = false;
     mMapped = false;
     AdspListen(NULL);
+    if (mSmmu != NULL) {
+        SmmuRestore(&mSmmuIo, &mPass);
+        RtlZeroMemory(&mPass, sizeof(mPass));
+    }
 }
 
 void StreamFree(void)
 {
     if (mSmmu != NULL) {
-        SmmuRestore(&mSmmuIo, &mPass);
-        RtlZeroMemory(&mPass, sizeof(mPass));
         Unmap(mSmmu, SMMU_REGISTERS);
         mSmmu = NULL;
     }

@@ -52,7 +52,7 @@ STDMETHODIMP CPower::NonDelegatingQueryInterface(REFIID Interface, PVOID *Object
 }
 
 // The audio processor loses everything in hibernation, so it is stopped before and started again afterwards.
-STDMETHODIMP_(void) CPower::PowerChangeNotify(POWER_STATE NewState)
+STDMETHODIMP_(void) CPower::PowerChangeState(POWER_STATE NewState)
 {
     LogF("power: device state D%d", NewState.DeviceState - PowerDeviceD0);
     PlaybackPower(NewState.DeviceState == PowerDeviceD0);

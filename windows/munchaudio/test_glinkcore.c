@@ -157,6 +157,39 @@ static void ReceivesAcrossTheEndOfTheQueue(void)
     }
 }
 
+// What playback does all the time: eight blocks on the way, each buffer returned and used again.
+static void PlaysForMinutes(void)
+{
+    uint32_t P1, P2, Pairs[16], Used[8];
+    uint8_t  Data[0x200], Block[52], Done[36];
+
+    for (uint32_t I = 0; I < 8; I++) {
+        Pairs[2 * I] = 0x100;
+        Pairs[2 * I + 1] = 20 + I;
+    }
+    OpenChannel(QSIZE - 0x40);
+    PeerSay(5, PEER, 8, Pairs, sizeof(Pairs));
+    GlinkPoll(&mGlink);
+    for (uint32_t Round = 0; Round < 3000; Round++) {
+        for (uint32_t I = 0; I < 8; I++) {
+            memset(Block, (int)(Round + I), sizeof(Block));
+            assert(GlinkSend(&mGlink, Block, sizeof(Block)) == GLINK_SENT);
+            assert(PeerTake(&P1, &Used[I], Data) == 9 && memcmp(Data + 8, Block, sizeof(Block)) == 0);
+        }
+        assert(GlinkSend(&mGlink, Block, sizeof(Block)) == GLINK_WAIT);
+        for (uint32_t I = 0; I < 8; I++) {
+            memset(Done, (int)(Round ^ I), sizeof(Done));
+            PeerSay(14, PEER, Used[I], NULL, 0);
+            PeerData(9, 1 + I, Done, sizeof(Done), 0);
+            GlinkPoll(&mGlink);
+            assert(mPackets == 8 * Round + I + 1 && mLastLength == sizeof(Done));
+            assert(memcmp(mLast, Done, sizeof(Done)) == 0);
+            assert(PeerTake(&P1, &P2, NULL) == 14 && P2 == 1 + I);
+        }
+    }
+    assert(!mGlink.Broken && PeerTake(&P1, &P2, NULL) == UINT32_MAX);
+}
+
 static void StopsOnImpossibleInput(void)
 {
     uint8_t Data[0x200] = { 0 };
@@ -205,6 +238,7 @@ int main(void)
 {
     SendsOnlyIntoFreeBuffers();
     ReceivesAcrossTheEndOfTheQueue();
+    PlaysForMinutes();
     StopsOnImpossibleInput();
     ToleratesHalfAndUnknownMessages();
     StopsWhenThePeerStopsReading();

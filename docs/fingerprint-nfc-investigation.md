@@ -46,7 +46,7 @@ The touchscreen uses serial engine 4 on the same QUP wrapper. The clock setup an
 ### Unknown
 - Other ordinary tags, such as NDEF stickers, and writing to tags. Only a FIDO2 key and an earphone pairing tag have been tried.
 - Sleep longer than one minute.
-- Reading range. The key has to be lined up carefully with the antenna. This has not been compared with Android.
+- Reading range. The key has to be lined up carefully with the antenna. Windows plays its *NFP Connection* sound when it detects the key: move the key until you hear it, then hold still until the sign-in finishes. The phone's own speaker does not work in Windows, so this needs other audio, such as Bluetooth. This has not been compared with Android.
 - Contactless payments need the secure element and wallet support. This investigation covers NFC tags.
 
 ## Fingerprint

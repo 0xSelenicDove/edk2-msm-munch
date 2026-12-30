@@ -74,13 +74,13 @@ See the [PCIe/Wi-Fi investigation](pcie-wifi-experiment.md) for the bring-up log
 
 Bluetooth works in Windows on the test phone (2026-12-29): pairing, headset audio while streaming music from the internet, and signing in with a passkey from another device. It also came back after a restart and after a few seconds of sleep. Longer sleep, battery use and headset microphones still need testing.
 
-The repository has only part of what Windows needs. The rest belongs to Qualcomm and cannot be published here, so there is no ready-made package.
+The repository has only part of what Windows needs. The rest belongs to Qualcomm and cannot be published here, so there is no ready-made package. A script builds it on your own computer from files that you supply.
 
 | Part | Where it comes from |
 | :--- | :--- |
 | Power, clocks and pins | Firmware: `MunchBtDxe` |
 | Serial port driver | `windows/munchuart` in this repository |
-| Bluetooth driver `qcbtfmuart8250.sys`, patched for the QCA6390 | Not included |
+| Bluetooth driver `qcbtfmuart8250.sys`, patched for the QCA6390 | Not included. `windows/munchbt` patches the original |
 | Chip firmware: a patch file and a settings file (NVM) | Not included. Android has them on its Bluetooth partition as `htbtfw20.tlv` and `htnv20.bin` |
 
 Without the missing parts, Windows shows an unknown device for the chip. This does no harm.
@@ -89,4 +89,33 @@ The Bluetooth side of the chip is connected to a UART: serial engine 6 of QUP wr
 
 `munchuart` is a KMDF driver for Windows' serial framework (SerCx2). It binds to `ACPI\MUAR0001` from `bluetooth.asl`. The chip starts at 115200 baud and Qualcomm's driver then switches to 3 Mbaud. The port driver cannot make 3.2 Mbaud, which is the default in Qualcomm's INF. It writes the baud rates, the amount of data, and any overruns (lost data) and line errors to `C:\Windows\Temp\munchuart.log`. The *Build munchuart and munchbtprobe* workflow builds and test-signs it. `munchbtprobe` is a test client that sends the same two commands from inside Windows. It binds only to `ACPI\MUBT0001`, so to use it, change `_HID` of `BTH0` in `bluetooth.asl` and rebuild `DSDT.aml`.
 
-The driver patches and settings came from the [elish project](https://github.com/dtpmilke/elish), which got the same chip working on a Xiaomi Pad 5 Pro.
+The places to patch in the driver and the settings came from the [elish project](https://github.com/dtpmilke/elish), which got the same chip working on a Xiaomi Pad 5 Pro.
+
+### Build and install the Bluetooth driver
+
+You need firmware that contains `MunchBtDxe`, [test signing](https://github.com/0xSelenicDove/edk2-msm-munch/wiki/Installation#bcd-configuration), a rooted Android and a computer with Python 3.9 or later.
+
+1. Get Qualcomm's original driver, [`qcbtfmuart8250.sys`](https://github.com/WOA-Project/windows_silicon_qcom_kona/blob/main/Drivers/Bluetooth/BTFMUART/qcbtfmuart8250.sys). The script accepts only this version.
+2. From rooted Android, copy `/vendor/bt_firmware/image/htbtfw20.tlv` and `/vendor/bt_firmware/image/htnv20.bin`.
+3. In `windows/munchbt`, install the one requirement and build the package. The script stops if it does not recognise a file.
+
+   ```
+   python -m pip install -r requirements.txt
+   python build_package.py --driver qcbtfmuart8250.sys --patch htbtfw20.tlv --settings htnv20.bin
+   ```
+
+4. Copy the new `package` folder to Windows on the phone, for example to `C:\munchbt`. Get the `munchuart-arm64` artifact of the *Build munchuart and munchbtprobe* workflow and copy its files to `C:\munchuart`.
+5. In an elevated Command Prompt, trust the two test certificates and install the drivers, the serial port first:
+
+   ```
+   certutil -addstore Root C:\munchuart\munchuart-test.cer
+   certutil -addstore TrustedPublisher C:\munchuart\munchuart-test.cer
+   pnputil /add-driver C:\munchuart\munchuart.inf /install
+   certutil -addstore Root C:\munchbt\munchbt-test.cer
+   certutil -addstore TrustedPublisher C:\munchbt\munchbt-test.cer
+   pnputil /add-driver C:\munchbt\munchbt.inf /install
+   ```
+
+6. Restart Windows.
+
+The script makes a new certificate each time and never saves its private key. The package contains Qualcomm's files, so do not share it. To undo the installation, find the two `oem*.inf` names with `pnputil /enum-drivers`, remove each with `pnputil /delete-driver oemNN.inf /uninstall`, and restart.

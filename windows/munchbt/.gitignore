@@ -1,0 +1,6 @@
+# Qualcomm's files and the package made from them must never be committed.
+*
+!.gitignore
+!*.py
+!munchbt.inf
+!requirements.txt

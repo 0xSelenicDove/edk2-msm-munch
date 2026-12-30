@@ -7,6 +7,7 @@ on:
     paths:
       - "windows/munchuart/**"
       - "windows/munchbtprobe/**"
+      - "windows/munchbt/**"
       - ".github/workflows/build-munchuart.yml"
 
 jobs:
@@ -71,3 +72,21 @@ jobs:
         with:
           name: ${{ matrix.driver }}-arm64
           path: windows/${{ matrix.driver }}/out/
+
+  # The Bluetooth package itself cannot be built here: it needs Qualcomm's files.
+  package-builder:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/drivers
+      - name: Test the package builder, also against the files that Microsoft's tools signed
+        working-directory: windows/munchbt
+        env:
+          MUNCH_SIGNED_DRIVERS: ${{ runner.temp }}/drivers
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q -r requirements.txt
+          "$RUNNER_TEMP/venv/bin/python" -m unittest -v

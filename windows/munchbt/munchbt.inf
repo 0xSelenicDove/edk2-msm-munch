@@ -1,0 +1,129 @@
+;
+; munchbt.inf - Bluetooth on Xiaomi munch (POCO F4): Qualcomm's UART transport driver, patched for
+; the QCA6390, on top of the munchuart serial port.  MUNCHBT-PACKAGE
+; build_package.py makes the package.  It then holds Qualcomm's files, which must not be published.
+;
+
+[Version]
+Signature   = "$Windows NT$"
+Class       = Bluetooth
+ClassGuid   = {e0cbf06c-cd8b-4647-bb8a-263b43f0f974}
+Provider    = %ManufacturerName%
+CatalogFile = munchbt.cat
+DriverVer   = 12/29/2026,1.0.2100.2
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+qcbtfmuart8250.sys = 1,,
+crbtfw20.tlv       = 1,,
+crnv20.bin         = 1,,
+
+[Manufacturer]
+%ManufacturerName% = Standard,NTarm64.10.0...16299
+
+[Standard.NTarm64.10.0...16299]
+%TransportDesc% = BtTransport, ACPI\VEN_QCOM&DEV_2571&SUBSYS_MTP08250
+%RadioDesc%     = BtRadio, QCA_SHB\UART_H4_CHE
+
+; ---- the chip on the serial port
+
+[BtTransport.NT]
+CopyFiles = BtTransport_Files
+AddReg    = BtTransport_AddReg
+
+[BtTransport_Files]
+qcbtfmuart8250.sys
+crbtfw20.tlv
+crnv20.bin
+
+[BtTransport.NT.HW]
+AddReg = BtTransport_HwAddReg
+
+[BtTransport_HwAddReg]
+HKR,,DeviceCharacteristics,0x10001,0x0100
+HKR,,Security,,"D:P(A;;GA;;;BA)(A;;GA;;;SY)(A;;GA;;;LS)"
+
+[BtTransport.NT.Services]
+AddService = QcBluetooth, 0x00000002, BtTransport_Service
+
+[BtTransport_Service]
+DisplayName   = %ServiceDesc%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %13%\qcbtfmuart8250.sys
+
+; Differs from Qualcomm's INF in: BaudRate (was 3200000, not possible with this chip's settings file),
+; ExplicitRtsWakeup (was 1), DoNotEnterD3 (was not there), AclDumpRawData (was 1).
+[BtTransport_AddReg]
+HKR,Parameters,DebugFlags,0x10001,0xC000C000
+HKR,Parameters,DebugLevel,0x10001,0x0001FFFF
+HKR,Parameters,BtLogEnabled,0x10001,0
+HKR,Parameters,HCIDumpEnabled,0x10001,0
+HKR,Parameters,HciDumpRawDataForEventsNotDecoded,0x10001,1
+HKR,Parameters,AclDumpRawData,0x10001,0
+HKR,Parameters,HciDumpTruncateSize,0x10001,0
+HKR,Parameters,RamPatchDumpEnabled,0x10001,0
+HKR,Parameters,RamPsDumpEnabled,0x10001,0
+HKR,Parameters,RamPsOveride,0x10001,0
+HKR,Parameters,UART_TO_READ,0x10001,40
+HKR,Parameters,UART_TO_WRITE,0x10001,1500
+HKR,Parameters,BaudRate,0x10001,3000000
+HKR,Parameters,DefaultBaudRate,0x10001,115200
+HKR,Parameters,ExplicitRtsWakeup,0x10001,0
+HKR,Parameters,DoNotEnterD3,0x10001,1
+HKR,Parameters,CmdAclOutUseUnifiedQ,0x10001,0
+HKR,Parameters,EvtAclInUseUnifiedQ,0x10001,1
+HKR,Parameters,EvtAclInGoThroughIoWorker,0x10001,0
+HKR,Parameters,EvtInPrioritized,0x10001,1
+HKR,Parameters,AclPassupDelay,0x10001,10
+HKR,Parameters,RadioRtD2Enabled,0x10001,1
+HKR,Parameters,RadioGPIOControled,0x10001,0
+HKR,Parameters,WriteRetryEnabled,0x10001,1
+HKR,Parameters,WlanCoexEnabled,0x10001,0
+HKR,Parameters,FwLogToFileEnabled,0x10001,0
+HKR,Parameters,LTECoexEnabled,0x10001,0
+HKR,Parameters,SSREnabled,0x10001,1
+HKR,Parameters,IsRome,0x10001,1
+HKR,Parameters,SWInBandSleepEnabled,0x10001,1
+HKR,Parameters,RomeDeepSleepEnabled,0x10001,0
+HKR,Parameters,AFHEnabled,0x10001,1
+HKR,Parameters,FWLogEnabled,0x10001,0
+HKR,Parameters,RandomBTAddrEnabled,0x10001,1
+HKR,Parameters,BtSnoopHciEnabled,0x10001,0
+HKR,Parameters,BtSnoopLogNew,0x10001,0
+HKR,Parameters,HandleOffWipower,0x10001,0
+HKR,Parameters,DynamicSwitch,0x10001,0
+HKR,Parameters,A2dpOffloadEnabled,0x10001,0
+HKR,Parameters,EnhancedPowerControlEnable,0x10001,0
+
+; ---- the radio that the driver above announces; Windows' own bth.inf does the work
+
+[BtRadio.NT]
+Include = bth.inf
+Needs   = BthMini.NT
+
+[BtRadio.NT.HW]
+Include = bth.inf
+Needs   = BthMini.NT.HW
+AddReg  = BtRadio_HwAddReg
+
+[BtRadio.NT.Services]
+Include = bth.inf
+Needs   = BthMini.NT.Services
+
+[BtRadio_HwAddReg]
+HKR,,"VsMsftOpCode",0x00010001,0xFD70
+
+[Strings]
+ManufacturerName = "munch"
+DiskName         = "munch Bluetooth install disk"
+TransportDesc    = "QCA6390 Bluetooth transport (munch test)"
+RadioDesc        = "QCA6390 Bluetooth radio (munch test)"
+ServiceDesc      = "QCA6390 Bluetooth transport (munch test)"

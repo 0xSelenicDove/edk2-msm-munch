@@ -131,7 +131,7 @@ The script makes a new certificate each time and never saves its private key. Th
 
 ## Sleep on battery
 
-On battery, the phone can turn itself off after about 45 minutes of sleep. Sleep here is light standby and uses about 7.5% of the battery per hour. Windows allows 5%, then hibernates, and hibernating crashes on this phone with `CLOCK_WATCHDOG_TIMEOUT`. This does not happen on the charger.
+On battery, the phone can turn itself off after about 45 minutes of sleep. Sleep here is light standby and uses about 7.5% of the battery per hour. Windows allows 5%, then hibernates, and hibernating does not work on this phone: it crashes just before power-off and your open work is lost ([details](touch-usb-investigation.md#internal_power_error-0xa0-two-different-causes-2026-12-28)). This does not happen on the charger.
 
 To keep Windows from hibernating for this reason, run these commands in an elevated Command Prompt:
 

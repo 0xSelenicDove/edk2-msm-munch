@@ -36,6 +36,8 @@
     <ClCompile Include="adsp.c" />
     <ClCompile Include="firmwarecalls.c" />
     <ClCompile Include="platform.c" />
+    <ClCompile Include="speakers.c" />
+    <ClCompile Include="stream.c" />
     <ClCompile Include="afecore.c" />
     <ClCompile Include="ampbus.c" />
     <ClCompile Include="ampcore.c" />
@@ -43,7 +45,10 @@
     <ClCompile Include="glinkcore.c" />
     <ClCompile Include="mdtcore.c" />
     <ClCompile Include="smemcore.c" />
+    <ClCompile Include="smmucore.c" />
     <ClCompile Include="smp2pcore.c" />
+    <ClCompile Include="streamcore.c" />
+    <ClCompile Include="tunecore.c" />
     <ClCompile Include="..\munchuart\filelog.c" />
     <MARMASM Include="smc.asm" />
   </ItemGroup>

@@ -3,6 +3,7 @@
 #pragma once
 
 #include "platform.h"
+#include "aprmessage.h"
 
 #define APR_SERVICE_CORE  3U
 #define APR_REPLY_WORDS   64U
@@ -18,4 +19,12 @@ bool AdspStart(PCWSTR Folder);
 void AdspStop(void);
 
 // Send a command and wait for its answer.
-bool AdspCommand(UCHAR Service, ULONG Opcode, const void *Payload, ULONG Length, ULONG TimeoutMs, APR_REPLY *Reply);
+bool AdspCommand(const APR_MESSAGE *Message, ULONG TimeoutMs, APR_REPLY *Reply);
+// The same with a log line.  Wanted: opcode of the expected answer, 0 for a plain "done".  Reply may be NULL.
+bool AdspRequest(PCSTR Name, APR_MESSAGE Message, ULONG Wanted, APR_REPLY *Reply);
+
+// Commands that are answered later: AdspPost sends, AdspPoll hands the answers to the listener.
+typedef void ADSP_LISTENER(ULONG Number, const APR_REPLY *Reply);
+void AdspListen(ADSP_LISTENER *Listener);
+bool AdspPost(const APR_MESSAGE *Message, ULONG Number);
+bool AdspPoll(void);                    // false if the connection is broken

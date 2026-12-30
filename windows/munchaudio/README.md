@@ -4,11 +4,16 @@ There is no sound device in Windows yet. So far this folder holds `munchadsp`, a
 
 1. starts the audio processor (ADSP) with the phone's own firmware and waits for its audio service,
 2. sets up the two speaker amps (TFA9874, I2C 0x34 and 0x35): booster off, gain at a quarter of the default,
-3. lets the ADSP make two short beeps on the top and two on the bottom speaker,
+3. plays a two-second quiet tune from Windows memory: three notes on the top speaker, three on the bottom one, then one
+   on both,
 4. switches the amps and the audio processor off again.
 
-On the phone (2026-12-30) both speakers play their beeps. `ampsetup.c` refuses to switch an amp on with the booster on or a high gain, because there is no speaker protection
-yet. Nothing is flashed.
+On the phone (2026-12-30) both speakers have played beeps that the ADSP made itself. The tune from memory has not run on
+a phone yet. `ampsetup.c` refuses to switch an amp on with the booster on or a high gain, because there is no speaker
+protection yet. Nothing is flashed.
+
+While the test runs, the ADSP can reach all memory below 4 GB (`smmucore.c`). That entry of the memory protection unit is
+put back at the end. A real driver should let it reach the sound buffer only.
 
 ## Run it
 
@@ -22,10 +27,12 @@ The log is copied next to the script as `munch-audio.log`.
 | File | Purpose |
 |---|---|
 | `munchadsp.c` | the test itself |
+| `speakers.c` | amps and the link to them |
+| `stream.c` | sound from Windows memory to the ADSP |
 | `ampbus.c` | I2C to the amps over two pins |
 | `adsp.c` | start and stop, packets to the audio services |
 | `firmwarecalls.c`, `smc.asm` | secure firmware, power controller, supply votes |
-| `smemcore`, `smp2pcore`, `glinkcore`, `mdtcore`, `ampcore`, `ampsetup`, `afecore` | logic without hardware access; `run-tests.sh` tests it |
+| `smemcore`, `smp2pcore`, `glinkcore`, `mdtcore`, `ampcore`, `ampsetup`, `afecore`, `streamcore`, `tunecore`, `smmucore` | logic without hardware access; `run-tests.sh` tests it |
 
 ## Credits
 

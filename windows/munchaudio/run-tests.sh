@@ -17,3 +17,6 @@ run glinkcore glinkcore.c smemcore.c
 run ampcore ampcore.c
 run ampsetup ampsetup.c
 run afecore afecore.c
+run streamcore streamcore.c
+run tunecore tunecore.c
+run smmucore smmucore.c

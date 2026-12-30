@@ -40,10 +40,12 @@
 
 #define APR_HEADER_WORDS      5U
 #define APR_HEADER_SIZE       (4U * APR_HEADER_WORDS)
-#define APR_MAX_PAYLOAD       256U
 #define APR_COMMAND_FIELD     0x0250U           // sequenced command, 20-byte header
 #define APR_DOMAIN_ADSP       4U
 #define APR_DOMAIN_APPS       5U
+#define APR_BASIC_ANSWER      0x000110E8U
+#define APR_POSTED            0x80000000U      // token flag of commands whose answer goes to the listener
+#define ANSWER_TIMEOUT_MS     1000U
 
 static volatile UCHAR *mSmemBase;
 static volatile UCHAR *mSmemLock;
@@ -56,6 +58,7 @@ static bool            mRunning;
 static bool            mRailsOn;
 static ULONG           mToken;
 static APR_REPLY      *mReply;
+static ADSP_LISTENER  *mListener;
 static bool            mAnswered;
 
 static void Ring(ULONG Signal)
@@ -70,10 +73,19 @@ static void GlinkKick(void *Context)
     Ring(IPCC_SIGNAL_GLINK);
 }
 
+static void CopyReply(APR_REPLY *Reply, ULONG Opcode, const uint8_t *Payload, ULONG Length)
+{
+    Reply->Opcode = Opcode;
+    Reply->Length = min(Length, (ULONG)sizeof(Reply->Words));
+    RtlZeroMemory(Reply->Words, sizeof(Reply->Words));
+    RtlCopyMemory(Reply->Words, Payload, Reply->Length);
+}
+
 static void GlinkPacket(void *Context, const uint8_t *Data, uint32_t Length)
 {
-    ULONG Header[APR_HEADER_WORDS];
-    ULONG HeaderSize;
+    static APR_REPLY Posted;
+    ULONG            Header[APR_HEADER_WORDS];
+    ULONG            HeaderSize;
 
     UNREFERENCED_PARAMETER(Context);
     if (Length < APR_HEADER_SIZE) {
@@ -84,15 +96,15 @@ static void GlinkPacket(void *Context, const uint8_t *Data, uint32_t Length)
     if (HeaderSize < APR_HEADER_SIZE || HeaderSize > Length) {
         return;
     }
-    if (mReply == NULL || Header[3] != mToken) {
+    if ((Header[3] & APR_POSTED) != 0 && mListener != NULL) {
+        CopyReply(&Posted, Header[4], Data + HeaderSize, Length - HeaderSize);
+        mListener(Header[3] & ~APR_POSTED, &Posted);
+    } else if (mReply != NULL && Header[3] == mToken) {
+        CopyReply(mReply, Header[4], Data + HeaderSize, Length - HeaderSize);
+        mAnswered = true;
+    } else {
         LogF("ADSP: packet 0x%08x that nobody asked for", Header[4]);
-        return;
     }
-    mReply->Opcode = Header[4];
-    mReply->Length = min(Length - HeaderSize, (ULONG)sizeof(mReply->Words));
-    RtlZeroMemory(mReply->Words, sizeof(mReply->Words));
-    RtlCopyMemory(mReply->Words, Data + HeaderSize, mReply->Length);
-    mAnswered = true;
 }
 
 static bool MapAll(void)
@@ -341,40 +353,81 @@ void AdspStop(void)
     mIpcc = NULL;
 }
 
-bool AdspCommand(UCHAR Service, ULONG Opcode, const void *Payload, ULONG Length, ULONG TimeoutMs, APR_REPLY *Reply)
+static bool Send(const APR_MESSAGE *Message, ULONG Token, ULONG64 End)
 {
-    ULONG        Packet[APR_HEADER_WORDS + APR_MAX_PAYLOAD / 4] = { 0 };
-    ULONG64      End = NowMs() + TimeoutMs;
+    ULONG        Packet[APR_HEADER_WORDS + APR_MESSAGE_WORDS] = { 0 };
     GLINK_RESULT Sent;
 
-    if (Length > APR_MAX_PAYLOAD) {
+    if (Message->Length > sizeof(Message->Words)) {
         return false;
     }
-    mToken++;
-    Packet[0] = APR_COMMAND_FIELD | ((APR_HEADER_SIZE + Length) << 16);
-    Packet[1] = Service | (APR_DOMAIN_APPS << 8);
-    Packet[2] = Service | (APR_DOMAIN_ADSP << 8);
-    Packet[3] = mToken;
-    Packet[4] = Opcode;
-    if (Length != 0) {
-        RtlCopyMemory(&Packet[APR_HEADER_WORDS], Payload, Length);
-    }
-    mReply = Reply;
-    mAnswered = false;
+    Packet[0] = APR_COMMAND_FIELD | ((APR_HEADER_SIZE + Message->Length) << 16);
+    Packet[1] = Message->Service | (APR_DOMAIN_APPS << 8) | (Message->Port << 16);
+    Packet[2] = Message->Service | (APR_DOMAIN_ADSP << 8) | (Message->Port << 16);
+    Packet[3] = Token;
+    Packet[4] = Message->Opcode;
+    RtlCopyMemory(&Packet[APR_HEADER_WORDS], Message->Words, Message->Length);
     do {
         GlinkPoll(&mGlink);
-        Sent = GlinkSend(&mGlink, Packet, APR_HEADER_SIZE + Length);
+        Sent = GlinkSend(&mGlink, Packet, APR_HEADER_SIZE + Message->Length);
         if (Sent == GLINK_WAIT) {
             SleepMs(1);
         }
     } while (Sent == GLINK_WAIT && NowMs() < End);
-    while (Sent == GLINK_SENT && !mAnswered && !mGlink.Broken && NowMs() < End) {
+    return Sent == GLINK_SENT;
+}
+
+bool AdspCommand(const APR_MESSAGE *Message, ULONG TimeoutMs, APR_REPLY *Reply)
+{
+    ULONG64 End = NowMs() + TimeoutMs;
+    bool    Sent;
+
+    mToken = (mToken + 1) & ~APR_POSTED;
+    mReply = Reply;
+    mAnswered = false;
+    Sent = Send(Message, mToken, End);
+    while (Sent && !mAnswered && !mGlink.Broken && NowMs() < End) {
         GlinkPoll(&mGlink);
         SleepMs(1);
     }
     mReply = NULL;
     if (!mAnswered) {
-        LogF("ADSP: no answer to 0x%08x (send result %d, broken %u)", Opcode, (int)Sent, mGlink.Broken);
+        LogF("ADSP: no answer to 0x%08x (sent %u, broken %u)", Message->Opcode, Sent, mGlink.Broken);
     }
     return mAnswered;
+}
+
+bool AdspRequest(PCSTR Name, APR_MESSAGE Message, ULONG Wanted, APR_REPLY *Reply)
+{
+    static APR_REPLY Unused;
+    APR_REPLY       *Answer = Reply != NULL ? Reply : &Unused;
+    bool             Ok;
+
+    RtlZeroMemory(Answer, sizeof(*Answer));
+    Ok = AdspCommand(&Message, ANSWER_TIMEOUT_MS, Answer);
+    if (Wanted != 0) {
+        Ok = Ok && Answer->Opcode == Wanted && Answer->Length >= 4;
+    } else {
+        Ok = Ok && Answer->Opcode == APR_BASIC_ANSWER && Answer->Length >= 8 && Answer->Words[0] == Message.Opcode &&
+             Answer->Words[1] == 0;
+    }
+    LogF("%s: %s (answer 0x%08x, 0x%x, 0x%x)", Name, Ok ? "ok" : "REFUSED", Answer->Opcode, Answer->Words[0],
+         Answer->Words[1]);
+    return Ok;
+}
+
+void AdspListen(ADSP_LISTENER *Listener)
+{
+    mListener = Listener;
+}
+
+bool AdspPost(const APR_MESSAGE *Message, ULONG Number)
+{
+    return Send(Message, APR_POSTED | Number, NowMs() + ANSWER_TIMEOUT_MS);
+}
+
+bool AdspPoll(void)
+{
+    GlinkPoll(&mGlink);
+    return !mGlink.Broken;
 }

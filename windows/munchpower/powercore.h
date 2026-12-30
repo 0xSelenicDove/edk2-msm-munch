@@ -12,12 +12,10 @@ typedef unsigned int U32;
 #define POWER_ACTION_NOT_SEEN  0xFFFFFFFFu
 
 // The values of the Windows type POWER_ACTION that matter here.
-enum {
-    ActionHibernate     = 3,
-    ActionShutdown      = 4,
-    ActionShutdownReset = 5,
-    ActionShutdownOff   = 6,
-};
+#define ActionHibernate     3
+#define ActionShutdown      4
+#define ActionShutdownReset 5
+#define ActionShutdownOff   6
 
 typedef enum {
     DecisionNone     = 0,                         // leave it to Windows

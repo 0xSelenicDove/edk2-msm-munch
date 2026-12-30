@@ -23,10 +23,10 @@ typedef struct {
 
 C_ASSERT(sizeof(SHUTDOWN_NOTIFICATION_INPUT) == 24);
 C_ASSERT(PowerShutdownNotification == 39);
-C_ASSERT((int)PowerActionHibernate == (int)ActionHibernate);
-C_ASSERT((int)PowerActionShutdown == (int)ActionShutdown);
-C_ASSERT((int)PowerActionShutdownReset == (int)ActionShutdownReset);
-C_ASSERT((int)PowerActionShutdownOff == (int)ActionShutdownOff);
+C_ASSERT(PowerActionHibernate == ActionHibernate);
+C_ASSERT(PowerActionShutdown == ActionShutdown);
+C_ASSERT(PowerActionShutdownReset == ActionShutdownReset);
+C_ASSERT(PowerActionShutdownOff == ActionShutdownOff);
 
 DRIVER_INITIALIZE DriverEntry;
 EVT_WDF_DRIVER_DEVICE_ADD PowerDeviceAdd;

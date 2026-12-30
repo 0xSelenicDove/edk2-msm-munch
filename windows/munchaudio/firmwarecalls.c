@@ -15,6 +15,9 @@ void SmcCall(ULONG64 Registers[8]);
 #define SCM_AUTH_AND_RESET    SCM_PAS(5U)
 #define SCM_SHUTDOWN          SCM_PAS(6U)
 #define SCM_IS_SUPPORTED      SCM_PAS(7U)
+#define SCM_SERVICE_PAS       2U
+#define SCM_SIP_CALL(S, C)    (0x02000000ULL | ((S) << 8) | (C))        // how a call is named in a question
+#define SCM_IS_AVAILABLE      (0x40000000ULL | SCM_SIP_CALL(6U, 1U))
 #define SCM_ARGS_VALUE        1U
 #define SCM_ARGS_THREE        3U
 #define SCM_ARGS_VALUE_BUFFER (2U | (2U << 6))
@@ -24,6 +27,9 @@ void SmcCall(ULONG64 Registers[8]);
 #define SCM_BUSY_RETRIES      20U
 #define SCM_RESUME_LIMIT      100000U
 #define PAS_ADSP              1U
+#define PAS_MODEM             4U
+#define PAS_VIDEO             9U
+#define PAS_CDSP              18U
 
 #define AOSS_BASE             0x0C300000ULL
 #define AOSS_SIZE             0x400U
@@ -104,6 +110,9 @@ static LONG ScmOnce(ULONG64 Function, ULONG ArgInfo, const ULONG64 Args[3], ULON
         Command = Registers[0];
         Session = Registers[6];
     }
+    if (I != 0) {
+        LogF("secure firmware: resumed %lu times", I);
+    }
     *Answer = Registers[1];
     return (LONG)Registers[0];
 }
@@ -127,11 +136,24 @@ static bool Scm(PCSTR Name, ULONG64 Function, ULONG ArgInfo, ULONG64 A, ULONG64 
     return Result == 0;
 }
 
-bool PasIsSupported(void)
+// Questions only.  On munch "supported" came back as 0 for the ADSP (2026-12-30), and the working drivers for this chip
+// never ask, so nothing depends on the answers: the check of the image header decides.
+void PasLogSupport(void)
 {
-    ULONG64 Answer;
+    static const ULONG Commands[] = { 1, 2, 5, 6, 7 };
+    static const ULONG Processors[] = { PAS_ADSP, PAS_MODEM, PAS_VIDEO, PAS_CDSP };
+    ULONG64            Answer;
+    ULONG              I;
 
-    return Scm("is the ADSP supported", SCM_IS_SUPPORTED, SCM_ARGS_VALUE, PAS_ADSP, 0, 0, &Answer) && Answer != 0;
+    for (I = 0; I < ARRAYSIZE(Commands); I++) {
+        LogF("is loader call %lu available?", Commands[I]);
+        (void)Scm("call available", SCM_IS_AVAILABLE, SCM_ARGS_VALUE, SCM_SIP_CALL(SCM_SERVICE_PAS, Commands[I]), 0, 0,
+                  &Answer);
+    }
+    for (I = 0; I < ARRAYSIZE(Processors); I++) {
+        LogF("is processor %lu supported?", Processors[I]);
+        (void)Scm("processor supported", SCM_IS_SUPPORTED, SCM_ARGS_VALUE, Processors[I], 0, 0, &Answer);
+    }
 }
 
 bool PasInitImage(ULONG64 MetadataAddress)

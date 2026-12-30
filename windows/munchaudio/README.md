@@ -7,7 +7,7 @@ There is no sound yet. So far this folder holds `munchadsp`, a silent test drive
 3. asks its audio service for its state and version,
 4. shuts the audio processor down again.
 
-It plays nothing, changes no amp register and flashes nothing. It has not run on a phone yet.
+It plays nothing, changes no amp register and flashes nothing. On the phone, both amps answer (2026-12-30); starting the ADSP is still being worked on.
 
 ## Run it
 

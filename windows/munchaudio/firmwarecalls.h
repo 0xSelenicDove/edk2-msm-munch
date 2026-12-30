@@ -5,7 +5,7 @@
 #include "platform.h"
 
 // Secure firmware, peripheral image loader.  True if the call worked and the firmware agreed.
-bool PasIsSupported(void);
+void PasLogSupport(void);
 bool PasInitImage(ULONG64 MetadataAddress);
 bool PasSetupMemory(ULONG64 Address, ULONG Size);
 bool PasStart(void);

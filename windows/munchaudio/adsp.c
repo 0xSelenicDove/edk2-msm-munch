@@ -306,7 +306,8 @@ bool AdspStart(PCWSTR Folder)
         LogF("ADSP: already started since the phone was switched on; restart the phone first");
         return false;
     }
-    return PasIsSupported() && LoadAndStart(Folder) && OpenChannel();
+    PasLogSupport();
+    return LoadAndStart(Folder) && OpenChannel();
 }
 
 void AdspStop(void)

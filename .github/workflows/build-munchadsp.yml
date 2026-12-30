@@ -22,6 +22,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/cache@v4
+        with:
+          path: windows/munchaudio/packages
+          key: wdk-${{ hashFiles('windows/munchfts/packages.config') }}
+
       - name: Restore WDK / SDK NuGet packages
         working-directory: windows/munchaudio
         run: |

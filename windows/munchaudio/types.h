@@ -10,6 +10,7 @@ typedef unsigned long long uint64_t;
 #define bool   _Bool
 #define true   1
 #define false  0
+#define UINT32_MAX  0xFFFFFFFFU
 #else
 #include <stdbool.h>
 #include <stdint.h>

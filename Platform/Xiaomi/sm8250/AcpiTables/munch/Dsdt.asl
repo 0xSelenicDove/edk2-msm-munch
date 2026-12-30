@@ -34,5 +34,8 @@ DefinitionBlock("DSDT.AML", "DSDT", 0x02, "QCOMM ", "SDM850 ", 3)
         // Bluetooth
         //
         Include("bluetooth.asl")
+
+        // NFC controller (I2C), driven directly by munchnfc.dll.
+        Include("nfc.asl")
    }
 }

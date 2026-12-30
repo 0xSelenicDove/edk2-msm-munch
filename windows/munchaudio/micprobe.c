@@ -84,7 +84,7 @@ static void Change(volatile UCHAR *Base, ULONG Offset, ULONG Mask, ULONG Value)
     RegWrite(Base, Offset, (RegRead(Base, Offset) & ~Mask) | Value);
 }
 
-static bool PowerOn(void)
+static bool GetPower(void)
 {
     static APR_REPLY Reply;
 
@@ -102,7 +102,7 @@ static bool PowerOn(void)
     return true;
 }
 
-static void PowerOff(void)
+static void ReturnPower(void)
 {
     while (mClocksOn > 0) {
         mClocksOn--;
@@ -225,7 +225,7 @@ static void AskChip(void)
 void MicProbe(void)
 {
     LogF("mic test: start");
-    if (PowerOn()) {
+    if (GetPower()) {
         if (Map()) {
             MacrosOn();
             PinsOn();
@@ -239,6 +239,6 @@ void MicProbe(void)
     } else {
         LogF("result: mic NO POWER, registers not touched");
     }
-    PowerOff();
+    ReturnPower();
     LogF("result: mic test FINISHED");
 }

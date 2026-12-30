@@ -284,8 +284,8 @@ EnableClocks (
   Force FALSE: leave hardware rate switching (DFS) as the bootloader set it, like the battery
   code in battery.asl.  If DFS is on, the rate then comes from "level0" instead.
   Force TRUE: switch DFS off and keep the clock source on, like MunchBtDxe.
-  The first run switched DFS off without ROOT_EN, and the engine's first command never finished.
-  A missing clock is the suspected cause, not a proven one.
+  Leaving DFS alone works on the phone (2026-12-29).  Switching it off without ROOT_EN does not:
+  the engine's first command never finished.
 **/
 STATIC
 BOOLEAN

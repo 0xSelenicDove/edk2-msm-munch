@@ -6,9 +6,9 @@ Notes from 2026-12-29 and 2026-12-30, from crash dumps, the Windows event log an
 
 | Question | Answer |
 | :--- | :--- |
-| Does hibernation work? | Resuming works (2026-12-30), but only with a setting that restarts the phone instead of turning it off |
+| Does hibernation work? | Yes, with crash dumps turned off (2026-12-30). The phone stays off and the open session comes back |
 | Early crash, `0x101` | Fixed: the firmware had no FACS table |
-| Crash at power-off, `0xA0` | Open: the secure firmware refuses a call that it lists as supported |
+| Crash at power-off, `0xA0` | Not fixed, but it comes after the session is saved: the secure firmware refuses a call that it lists as supported |
 | Deeper sleep | Needs a real power driver (PEP), not a small ACPI change |
 
 To keep Windows from hibernating by itself on battery, see [Sleep on battery](windows-hardware-notes.md#sleep-on-battery).
@@ -55,11 +55,11 @@ Found on 2026-12-30 by reading the kernel code. Neither patches Windows or chang
 1. The sleep handler (`nt+0xa67c1c`) either restarts at once, or skips `MEM_PROTECT` and returns `0xC00000C0`.
 2. In the second case its caller (`nt+0xa723fc`) checks for exactly that value and restarts.
 
-The phone then restarts and resumes, but does not stay off, so this is not a finished fix. The setting is not documented by Microsoft. It does not help with shutdown, which makes the call on another path (`nt+0xa6a1f0`).
+The phone then restarts and resumes, but does not stay off. This was useful for testing. Normal use does not need it. The setting is not documented by Microsoft. It does not help with shutdown, which makes the call on another path (`nt+0xa6a1f0`).
 
-**A small driver (hibernation and shutdown).** Just before `MEM_PROTECT`, both paths call every function in a list (`nt+0xa6a160`). A kernel driver can add one with `ZwPowerInformation`, information level 39, 24 bytes of input: a function called while the hibernation image is prepared, a function called before power-off, and a context pointer. Both functions are called without a NULL check. The second one could make the PSCI call `SYSTEM_OFF` or `SYSTEM_RESET` itself, which the firmware lists as supported, so Windows would never reach `MEM_PROTECT`. It needs to know whether the user chose shut down or restart. Resuming now works, so the driver is worth writing. It does not exist yet.
+**A small driver (hibernation and shutdown).** Just before `MEM_PROTECT`, both paths call every function in a list (`nt+0xa6a160`). A kernel driver can add one with `ZwPowerInformation`, information level 39, 24 bytes of input: a function called while the hibernation image is prepared, a function called before power-off, and a context pointer. Both functions are called without a NULL check. The second one could make the PSCI call `SYSTEM_OFF` or `SYSTEM_RESET` itself, which the firmware lists as supported, so Windows would never reach `MEM_PROTECT`. It needs to know whether the user chose shut down or restart. Hibernation works without this driver, so it has not been written.
 
-## Resuming, works with the restart setting
+## Resuming, works
 
 | Test | Error on the next start |
 | :--- | :--- |
@@ -68,6 +68,7 @@ The phone then restarts and resumes, but does not stay off, so this is not a fin
 | With the fix, crash dumps on | `0xC0000001` |
 | With the fix and the restart setting (2026-12-30) | `0xC0000225` |
 | With the SMBIOS table too (2026-12-30) | None: Windows resumed |
+| With the SMBIOS table, no restart setting, crash dumps off (2026-12-30) | None: the phone stayed off, then Windows resumed |
 
 The fourth test used the [restart setting](#two-ways-around-the-call). The phone restarted by itself and the log has no crash report, so the setting works and avoids the 0xA0 crash. Windows still did not resume, so resuming had a problem of its own. `0xC0000225` means "not found". What was missing is the firmware's SMBIOS table.
 
@@ -79,15 +80,25 @@ In `winresume.efi` that is the step at `0x7b50`. It looks for the SMBIOS 3 table
 
 **Why there was no table.** `SmbiosDxe` publishes one only after another driver adds data. `PlatformSmbiosDxe` does that, but it waits for the kernel FDT protocol. The driver that provides it, `KernelFdtDxe`, was turned off on 2026-08-18 together with the SimpleInit menu (e11af5d).
 
-**The fix, tested once.** `KernelFdtDxe` is on again in `sm8250.fdf`, without SimpleInit (1e13bca). With that build the phone hibernated, restarted and came back in 47 seconds. A video shows the same PowerShell window with the `shutdown /h` line in it, and the window behind it. Windows also sees the phone's model and serial number from SMBIOS, which it did not before, and may treat that as a hardware change.
+**The fix.** `KernelFdtDxe` is on again in `sm8250.fdf`, without SimpleInit (1e13bca). With that build the phone hibernated, restarted and came back in 47 seconds. A video shows the same PowerShell window with the `shutdown /h` line in it, and the window behind it. Windows also sees the phone's model and serial number from SMBIOS, which it did not before, and may treat that as a hardware change.
+
+**Staying off.** With the restart setting removed and crash dumps off, the phone hibernated, stayed off until it was turned on, and resumed. Windows logged boot type `0x2` twice in that session, with no crash report. The 0xA0 crash probably still happens, but the image is already written by then. To turn crash dumps off, run this in an elevated Command Prompt and restart:
+
+```
+reg add "HKLM\SYSTEM\CurrentControlSet\Control\CrashControl" /v CrashDumpEnabled /t REG_DWORD /d 0 /f
+```
+
+Windows then saves no dump for any other crash. Note the old value first, so you can set it back.
+
+**After resuming,** Wi-Fi, Bluetooth, USB, NFC and touch all work (2026-12-30).
 
 **Not tested yet:**
 
-- Whether Wi-Fi, Bluetooth, USB, NFC and touch all work after resuming.
-- Repeated hibernation, and hibernating with a lot of memory in use.
-- Hibernating with the restart setting off, so the phone turns off. The 0xA0 crash comes after the image is written, so resuming may work anyway. With crash dumps off, that test failed with the same code as the missing SMBIOS table. With dumps on it gave `0xC0000001`, perhaps because of the dump itself.
+- Windows hibernating by itself on battery.
+- Hibernating with a lot of memory in use, or many times in a row.
+- The SMBIOS fix with crash dumps on.
 
-To repeat the test:
+To repeat the test with the restart setting:
 
 1. In an elevated Command Prompt, run [`munch-hibernate-test.cmd on`](../tools/windows/munch-hibernate-test.cmd) and restart Windows once.
 2. Save your work, leave Notepad open with some text and run `shutdown /h`. The phone should restart by itself.
@@ -107,7 +118,7 @@ To repeat the test:
 ## Testing hibernation
 
 - On the screen, a crash looks the same as a normal power-off: black, then off.
-- Keep crash dumps on. With dumps off, the event log had no error code.
+- Turn crash dumps off, see [Resuming](#resuming-works). Turn them on only to investigate a crash: with dumps off, the event log has no crash code.
 - Save your work, leave Notepad open with some text, run `shutdown /h`, and wait 3 minutes before turning the phone on.
 - If Notepad is still open with the text, hibernation worked. If not, look in the System log:
 

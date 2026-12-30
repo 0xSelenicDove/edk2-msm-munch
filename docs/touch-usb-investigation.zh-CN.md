@@ -131,7 +131,7 @@ Windows 仍需要 DSDT 声明 USB 控制器。对应的 MMIO 范围是 `USB30_PR
 - 数值从屏幕读取，没有对应的转储。内核代码和现象相符：Windows 在启动时查询 PSCI_FEATURES，安全固件报告支持 MEM_PROTECT，于是 Windows 在关机的最后一步调用它，并把任何错误当作致命错误。
 - 这解释了先禁用 C3、再同时禁用 C3 和 C4 为什么都没用。返回状态来自高通签名的安全固件，尚无已知的 ACPI 修复。文件系统保持干净。
 - 在 UEFI 中实测（2026-12-30）：通过 SMC 调用的 PSCI 1.1 报告支持 MEM_PROTECT，但 `MEM_PROTECT(0)` 返回 -1。改用 HVC 时，第一个 PSCI 调用就会让手机卡死，所以不要设置 FADT 的 ARM 启动标志中的 HVC 位。
-- 休眠以前会更早崩溃，报 `CLOCK_WATCHDOG_TIMEOUT`（0x101）：固件没有 FACS 表，Windows 因此读取物理地址 0。`Facs.dsl` 修复了这个问题。2026-12-29 的转储显示，写入休眠镜像的步骤报告成功后，休眠会走到同一个 MEM_PROTECT 调用。恢复会话还需要 SMBIOS 表，请参阅[休眠记录](hibernation-investigation.zh-CN.md#恢复会话使用重启设置时可用)。
+- 休眠以前会更早崩溃，报 `CLOCK_WATCHDOG_TIMEOUT`（0x101）：固件没有 FACS 表，Windows 因此读取物理地址 0。`Facs.dsl` 修复了这个问题。2026-12-29 的转储显示，写入休眠镜像的步骤报告成功后，休眠会走到同一个 MEM_PROTECT 调用。恢复会话还需要 SMBIOS 表，请参阅[休眠记录](hibernation-investigation.zh-CN.md#恢复会话可用)。
 
 ## 触摸屏固件初调（`feat/munch-touch` 分支，当时未合并）
 

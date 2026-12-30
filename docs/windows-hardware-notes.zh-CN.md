@@ -133,9 +133,11 @@ Windows 启动前，`MunchPcieDxe` 通过 RPMh 给 QCA6390 供电，并初始化
 
 ## 使用电池时的睡眠
 
-使用电池时，手机睡眠约 45 分钟后可能会自行关机。目前的睡眠只是浅度待机，每小时约耗电 7.5%。Windows 允许的上限是 5%，超出后就会休眠，而休眠在这台手机上无法使用：它会在断电前崩溃，未保存的内容会丢失（[详情](hibernation-investigation.zh-CN.md)）。接着充电器时不会出现这个问题。
+使用电池时，手机睡眠约 45 分钟后可能会自行关机。目前的睡眠只是浅度待机，每小时约耗电 7.5%。Windows 允许的上限是 5%，超出后就会休眠。接着充电器时不会出现这种情况。
 
-要避免 Windows 因此进入休眠，请在管理员命令提示符中运行：
+使用预发布版本 `20261230-6e3bc7d` 或更新的固件，并关闭崩溃转储后，重新开机会恢复打开的内容（[关闭方法](hibernation-investigation.zh-CN.md#恢复会话可用)）。目前只用 `shutdown /h` 测试过，尚未测试 Windows 自行休眠。使用较旧的固件时，打开的内容会丢失。
+
+要让手机继续睡眠而不进入休眠，请在管理员命令提示符中运行：
 
 ```
 powercfg /setdcvalueindex scheme_current sub_presence standbybudgetpercent 100
@@ -143,4 +145,4 @@ powercfg /setdcvalueindex scheme_current sub_presence standbyreservetime 0
 powercfg /setactive scheme_current
 ```
 
-修改后，测试机在睡眠中没有再关机（2026-12-29）。睡眠时仍会继续耗电；电量即将耗尽时，Windows 仍可能休眠并崩溃。如需撤销，把两个值改回 5 和 1200，再运行最后一条命令。
+修改后，测试机在睡眠中没有再关机（2026-12-29）。睡眠时仍会继续耗电；电量即将耗尽时，Windows 仍可能休眠。如需撤销，把两个值改回 5 和 1200，再运行最后一条命令。

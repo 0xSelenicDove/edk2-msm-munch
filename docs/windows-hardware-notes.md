@@ -131,9 +131,11 @@ The script makes a new certificate each time and never saves its private key. Th
 
 ## Sleep on battery
 
-On battery, the phone can turn itself off after about 45 minutes of sleep. Sleep here is light standby and uses about 7.5% of the battery per hour. Windows allows 5%, then hibernates, and hibernating does not work on this phone: it crashes just before power-off and your open work is lost ([details](hibernation-investigation.md)). This does not happen on the charger.
+On battery, the phone can turn itself off after about 45 minutes of sleep. Sleep here is light standby and uses about 7.5% of the battery per hour. Windows allows 5%, then hibernates. This does not happen on the charger.
 
-To keep Windows from hibernating for this reason, run these commands in an elevated Command Prompt:
+With pre-release `20261230-6e3bc7d` or later and crash dumps turned off, your open work comes back when you turn the phone on ([how to turn them off](hibernation-investigation.md#resuming-works)). This was tested with `shutdown /h`, not yet with Windows hibernating by itself. With older firmware, your open work is lost.
+
+To keep the phone in sleep instead, run these commands in an elevated Command Prompt:
 
 ```
 powercfg /setdcvalueindex scheme_current sub_presence standbybudgetpercent 100
@@ -141,4 +143,4 @@ powercfg /setdcvalueindex scheme_current sub_presence standbyreservetime 0
 powercfg /setactive scheme_current
 ```
 
-With these settings the test phone stayed on (2026-12-29). It keeps using battery while it sleeps, and Windows can still hibernate and crash when the battery is almost empty. To undo the change, set the values to 5 and 1200 and run the last command again.
+With these settings the test phone stayed on (2026-12-29). It keeps using battery while it sleeps, and Windows can still hibernate when the battery is almost empty. To undo the change, set the values to 5 and 1200 and run the last command again.

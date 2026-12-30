@@ -25,7 +25,7 @@ static void EachActionLeadsToTheRightDecision(void)
 
 static void UnexpectedActionsAreLeftToWindows(void)
 {
-    static const uint32_t Others[] = { 0, 1, 2, 7, 8, 1000, POWER_ACTION_NOT_SEEN };
+    static const U32 Others[] = { 0, 1, 2, 7, 8, 1000, POWER_ACTION_NOT_SEEN };
     unsigned I;
 
     for (I = 0; I < sizeof(Others) / sizeof(Others[0]); I++) {

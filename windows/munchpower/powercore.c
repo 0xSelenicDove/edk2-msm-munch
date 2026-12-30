@@ -16,7 +16,7 @@ void PowerInit(POWER_RECORD *Record)
     *Record = Empty;
 }
 
-POWER_DECISION PowerDecide(uint32_t Action)
+POWER_DECISION PowerDecide(U32 Action)
 {
     switch (Action) {
     case ActionHibernate:
@@ -30,7 +30,7 @@ POWER_DECISION PowerDecide(uint32_t Action)
     }
 }
 
-void PowerDeviceOff(POWER_RECORD *Record, uint32_t Action)
+void PowerDeviceOff(POWER_RECORD *Record, U32 Action)
 {
     Record->ExitCount++;
     Record->PendingAction = Action;
@@ -48,13 +48,13 @@ void PowerPrepare(POWER_RECORD *Record)
     Record->PrepareCount++;
 }
 
-POWER_DECISION PowerAboutToTurnOff(POWER_RECORD *Record, uint32_t Irql)
+POWER_DECISION PowerAboutToTurnOff(POWER_RECORD *Record, U32 Irql)
 {
     POWER_DECISION Decision = PowerDecide(Record->PendingAction);
 
     Record->PowerOffCount++;
     Record->PowerOffAction = Record->PendingAction;
-    Record->PowerOffDecision = (uint32_t)Decision;
+    Record->PowerOffDecision = (U32)Decision;
     Record->PowerOffIrql = Irql;
     return Decision;
 }

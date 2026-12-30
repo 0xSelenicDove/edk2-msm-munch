@@ -23,10 +23,10 @@ typedef struct {
 
 C_ASSERT(sizeof(SHUTDOWN_NOTIFICATION_INPUT) == 24);
 C_ASSERT(PowerShutdownNotification == 39);
-C_ASSERT(PowerActionHibernate == ActionHibernate);
-C_ASSERT(PowerActionShutdown == ActionShutdown);
-C_ASSERT(PowerActionShutdownReset == ActionShutdownReset);
-C_ASSERT(PowerActionShutdownOff == ActionShutdownOff);
+C_ASSERT((int)PowerActionHibernate == (int)ActionHibernate);
+C_ASSERT((int)PowerActionShutdown == (int)ActionShutdown);
+C_ASSERT((int)PowerActionShutdownReset == (int)ActionShutdownReset);
+C_ASSERT((int)PowerActionShutdownOff == (int)ActionShutdownOff);
 
 DRIVER_INITIALIZE DriverEntry;
 EVT_WDF_DRIVER_DEVICE_ADD PowerDeviceAdd;
@@ -85,7 +85,7 @@ _Use_decl_annotations_
 NTSTATUS PowerD0Exit(WDFDEVICE Device, WDF_POWER_DEVICE_STATE TargetState)
 {
     UNREFERENCED_PARAMETER(TargetState);
-    PowerDeviceOff(&mRecord, (uint32_t)WdfDeviceGetSystemPowerAction(Device));
+    PowerDeviceOff(&mRecord, (U32)WdfDeviceGetSystemPowerAction(Device));
     return STATUS_SUCCESS;
 }
 

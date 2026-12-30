@@ -4,7 +4,8 @@
 #ifndef POWERCORE_H
 #define POWERCORE_H
 
-#include <stdint.h>
+// Not stdint.h: that header does not build cleanly in a kernel driver.
+typedef unsigned int U32;
 
 #define POWER_RECORD_SIGNATURE "MUNCHPWR"
 #define POWER_RECORD_VERSION   1
@@ -27,23 +28,23 @@ typedef enum {
 // Ends up in the crash dump as it is: only 32-bit fields after the signature, so there is no padding.
 typedef struct {
     char     Signature[8];
-    uint32_t Version;
-    uint32_t Size;
-    uint32_t ExitCount;                           // how often the device was told to turn off
-    uint32_t EntryCount;                          // how often it was told to turn on
-    uint32_t PendingAction;                       // of the last turn-off, until the device is turned on again
-    uint32_t PrepareCount;                        // "hibernation image is being prepared" calls
-    uint32_t PowerOffCount;                       // "about to power off" calls
-    uint32_t PowerOffAction;                      // PendingAction at the last of those calls
-    uint32_t PowerOffDecision;                    // what a driver that acts would have done
-    uint32_t PowerOffIrql;
+    U32 Version;
+    U32 Size;
+    U32 ExitCount;                           // how often the device was told to turn off
+    U32 EntryCount;                          // how often it was told to turn on
+    U32 PendingAction;                       // of the last turn-off, until the device is turned on again
+    U32 PrepareCount;                        // "hibernation image is being prepared" calls
+    U32 PowerOffCount;                       // "about to power off" calls
+    U32 PowerOffAction;                      // PendingAction at the last of those calls
+    U32 PowerOffDecision;                    // what a driver that acts would have done
+    U32 PowerOffIrql;
 } POWER_RECORD;
 
 void           PowerInit(POWER_RECORD *Record);
-POWER_DECISION PowerDecide(uint32_t Action);
-void           PowerDeviceOff(POWER_RECORD *Record, uint32_t Action);
+POWER_DECISION PowerDecide(U32 Action);
+void           PowerDeviceOff(POWER_RECORD *Record, U32 Action);
 void           PowerDeviceOn(POWER_RECORD *Record);
 void           PowerPrepare(POWER_RECORD *Record);
-POWER_DECISION PowerAboutToTurnOff(POWER_RECORD *Record, uint32_t Irql);
+POWER_DECISION PowerAboutToTurnOff(POWER_RECORD *Record, U32 Irql);
 
 #endif

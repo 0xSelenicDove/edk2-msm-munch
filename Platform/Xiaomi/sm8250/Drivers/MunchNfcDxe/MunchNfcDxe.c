@@ -43,12 +43,14 @@
 #define GCC_WRAP0_S1_RCG_CMD  0x00117140U
 #define GCC_WRAP0_S1_RCG_CFG  0x00117144U
 #define GCC_WRAP0_S1_RCG_DFS  0x00117154U
+#define GCC_WRAP0_S1_RCG_LVL0 0x0011715CU    // rate the hardware picks for GENI_CLK_SEL 0
 
 // wrapper 0: bit6 m_ahb, bit7 s_ahb, bit8 core, bit9 core_2x, bit11 serial engine 1
 #define QUP_VOTE_BITS         (BIT6 | BIT7 | BIT8 | BIT9 | BIT11)
 #define CBCR_CLK_OFF          BIT31
 #define CBCR_HW_GATING        BIT1
 #define RCG_CMD_UPDATE        BIT0
+#define RCG_CMD_ROOT_EN       BIT1
 #define RCG_DFS_EN            BIT0
 
 // ---------------------------------------------------------------- pin controller
@@ -124,7 +126,8 @@
 // ---------------------------------------------------------------- NCI
 #define NFC_I2C_ADDR          0x28U
 #define NFC_VEN_DELAY_US      10000U
-#define NFC_ATTEMPTS          3U
+#define NFC_ATTEMPTS          4U
+#define NFC_FORCED_CLOCK_FROM 3U             // attempts from here on force the clock on
 #define NCI_HEADER_LEN        3U
 #define NCI_MAX_PACKET        (NCI_HEADER_LEN + 255U)
 #define NCI_ANSWER_MS         200U
@@ -275,25 +278,39 @@ EnableClocks (
   return FALSE;
 }
 
-/** Run serial engine 1 from the 19.2 MHz crystal. **/
+/**
+  Run serial engine 1 from the 19.2 MHz crystal.
+
+  Force FALSE: leave hardware rate switching (DFS) as the bootloader set it, like the battery
+  code in battery.asl.  Force TRUE: switch it off and keep the clock source on, like MunchBtDxe.
+  Switching DFS off without ROOT_EN left the engine stuck in its first command.
+**/
 STATIC
 BOOLEAN
 SetEngineClock (
-  VOID
+  IN BOOLEAN  Force
   )
 {
   UINT32  Retry;
 
-  NfcLog ("  se1 clock source at entry: cfg %08x dfs %08x\r\n",
-          MmioRead32 (GCC_WRAP0_S1_RCG_CFG), MmioRead32 (GCC_WRAP0_S1_RCG_DFS));
+  NfcLog ("  se1 clock source (%a): cmd %08x cfg %08x dfs %08x level0 %08x\r\n",
+          Force ? "force on" : "leave dfs", MmioRead32 (GCC_WRAP0_S1_RCG_CMD), MmioRead32 (GCC_WRAP0_S1_RCG_CFG),
+          MmioRead32 (GCC_WRAP0_S1_RCG_DFS), MmioRead32 (GCC_WRAP0_S1_RCG_LVL0));
 
-  // With hardware rate switching on, the configuration below would be ignored.
-  MmioAnd32 (GCC_WRAP0_S1_RCG_DFS, ~(UINT32)RCG_DFS_EN);
+  if (Force) {
+    MmioAnd32 (GCC_WRAP0_S1_RCG_DFS, ~(UINT32)RCG_DFS_EN);
+  }
   MmioWrite32 (GCC_WRAP0_S1_RCG_CFG, 0);
+  if (Force) {
+    MmioOr32 (GCC_WRAP0_S1_RCG_CMD, RCG_CMD_ROOT_EN);
+  }
   MmioOr32 (GCC_WRAP0_S1_RCG_CMD, RCG_CMD_UPDATE);
 
   for (Retry = 0; Retry < 1000; Retry++) {
     if ((MmioRead32 (GCC_WRAP0_S1_RCG_CMD) & RCG_CMD_UPDATE) == 0) {
+      NfcLog ("  se1 clock source now: cmd %08x cfg %08x dfs %08x branch %08x\r\n",
+              MmioRead32 (GCC_WRAP0_S1_RCG_CMD), MmioRead32 (GCC_WRAP0_S1_RCG_CFG),
+              MmioRead32 (GCC_WRAP0_S1_RCG_DFS), MmioRead32 (GCC_WRAP0_S1_CBCR));
       return TRUE;
     }
     MicroSecondDelay (10);
@@ -351,6 +368,13 @@ I2cInit (
   SE_WRITE (GENI_CLK_SEL, 0);
   SE_WRITE (GENI_SER_M_CLK_CFG, (7U << 4) | BIT0);            // 19.2 MHz / 7
   SE_WRITE (I2C_SCL_COUNTERS, (10U << 20) | (11U << 10) | 26U);
+
+  // A command that got stuck without a clock would block the next one.
+  if ((SE_READ (GENI_STATUS) & GENI_STATUS_M_ACTIVE) != 0) {
+    SE_WRITE (GENI_M_CMD_CTRL, M_CMD_ABORT);
+    MicroSecondDelay (2000);
+    NfcLog ("  se1 was busy, aborted: status %08x\r\n", SE_READ (GENI_STATUS));
+  }
   return TRUE;
 }
 
@@ -582,7 +606,7 @@ ChipAliveTest (
           MmioRead32 (PIN_IRQ), MmioRead32 (PIN_IRQ + PIN_IO), MmioRead32 (PIN_CLKREQ), MmioRead32 (PIN_CLKREQ + PIN_IO));
   LogFlush ();
 
-  if (!EnableClocks () || !SetEngineClock ()) {
+  if (!EnableClocks () || !SetEngineClock (FALSE)) {
     return;
   }
   NfcLog ("  next: first access to serial engine 1\r\n");
@@ -602,6 +626,9 @@ ChipAliveTest (
 
   Alive = FALSE;
   for (Attempt = 1; (Attempt <= NFC_ATTEMPTS) && !Alive; Attempt++) {
+    if ((Attempt == NFC_FORCED_CLOCK_FROM) && (!SetEngineClock (TRUE) || !I2cInit ())) {
+      break;
+    }
     PinOutput (PIN_VEN, FALSE);
     MicroSecondDelay (NFC_VEN_DELAY_US);
     PinOutput (PIN_VEN, TRUE);

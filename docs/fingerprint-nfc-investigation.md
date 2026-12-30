@@ -29,7 +29,7 @@ Windows on the test phone already has `NfcCx0102` registered. Microsoft's NFC cl
 The touchscreen uses serial engine 4 on the same QUP wrapper. The clock setup and register access in `MunchTouchDxe` and `munchfts` are a starting point for the NFC driver.
 
 ### Plan
-1. The firmware probe (`MunchNfcDxe`) enables the serial engine 1 clock, configures the pins, and pulses VEN. It sends NCI `CORE_RESET` (`20 00 01 00`, keep configuration) and `CORE_INIT`, and logs replies to `\munch-nfc.log` on the ESP. The probe still needs testing on the phone.
+1. The firmware probe (`MunchNfcDxe`) enables the serial engine 1 clock, configures the pins, and pulses VEN. It sends NCI `CORE_RESET` (`20 00 01 00`, keep configuration) and `CORE_INIT`, and logs replies to `\munch-nfc.log` on the ESP. The first run on the phone (2026-12-29) reached serial engine 1, which has I2C firmware (protocol 3), but the first I2C command never finished, so the chip was not asked anything. The probe had probably left the engine without a clock. A corrected probe still needs testing.
 2. Add an ACPI device node for the serial engine's registers and the GPIO pages.
 3. Write a UMDF 2 client for NfcCx. This port has no Windows I2C or GPIO driver, so the client would need direct hardware access to map the registers or a small kernel helper. Start by polling the interrupt pin, as `munchfts` does.
 

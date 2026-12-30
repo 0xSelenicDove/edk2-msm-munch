@@ -1,0 +1,55 @@
+;
+; munchpower.inf - takes notes on how Windows turns off Xiaomi munch (POCO F4)
+;
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = System
+ClassGuid   = {4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider    = %ManufacturerName%
+CatalogFile = munchpower.cat
+DriverVer   = 12/30/2026,1.0.0.0
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+munchpower.sys = 1,,
+
+[Manufacturer]
+%ManufacturerName% = Standard,NTarm64.10.0...16299
+
+[Standard.NTarm64.10.0...16299]
+%DeviceDesc% = MunchPower_Device, Root\MunchPower
+
+[MunchPower_Device.NT]
+CopyFiles = MunchPower_Files
+
+[MunchPower_Files]
+munchpower.sys
+
+[MunchPower_Device.NT.Services]
+AddService = munchpower, 0x00000002, MunchPower_Service
+
+[MunchPower_Service]
+DisplayName   = %ServiceDesc%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %13%\munchpower.sys
+
+[MunchPower_Device.NT.Wdf]
+KmdfService = munchpower, MunchPower_Wdf
+
+[MunchPower_Wdf]
+KmdfLibraryVersion = 1.15
+
+[Strings]
+ManufacturerName = "munch"
+DiskName         = "munchpower install disk"
+DeviceDesc       = "munch power-off notes"
+ServiceDesc      = "munchpower power-off notes"

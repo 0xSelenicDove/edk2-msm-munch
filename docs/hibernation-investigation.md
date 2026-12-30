@@ -57,7 +57,13 @@ Found on 2026-12-30 by reading the kernel code. Neither patches Windows or chang
 
 The phone then restarts and resumes, but does not stay off. This was useful for testing. Normal use does not need it. The setting is not documented by Microsoft. It does not help with shutdown, which makes the call on another path (`nt+0xa6a1f0`).
 
-**A small driver (hibernation and shutdown).** Just before `MEM_PROTECT`, both paths call every function in a list (`nt+0xa6a160`). A kernel driver can add one with `ZwPowerInformation`, information level 39, 24 bytes of input: a function called while the hibernation image is prepared, a function called before power-off, and a context pointer. Both functions are called without a NULL check. The second one could make the PSCI call `SYSTEM_OFF` or `SYSTEM_RESET` itself, which the firmware lists as supported, so Windows would never reach `MEM_PROTECT`. It needs to know whether the user chose shut down or restart. Hibernation works without this driver, so it has not been written.
+**A small driver (hibernation and shutdown).** Just before `MEM_PROTECT`, both paths call every function in a list (`nt+0xa6a160`). A kernel driver can add one with `ZwPowerInformation`, information level 39, 24 bytes of input: a function called while the hibernation image is prepared, a function called before power-off, and a context pointer. Both functions are called without a NULL check. The level is `PowerShutdownNotification` in the Windows headers; the input is not documented. The second function could turn the phone off or restart it, so Windows would never reach `MEM_PROTECT`. That should also remove the blue screen on Restart and let crash dumps stay on. From the kernel code (2026-12-30):
+
+- **Data is safe at that point.** On shutdown and restart, the function runs after Windows has written the registry, told the storage drivers to shut down (`IRP_MJ_SHUTDOWN`), waited for the cache writer, and asked every device to turn off and waited for the answers (`nt+0x2cd158`). On hibernation it runs only if the image was written without an error. The next step is `MEM_PROTECT`, then power-off.
+- **`MEM_PROTECT` has one wrapper** (`nt+0xa637f0`), called only from these two paths. `HalReturnToFirmware` (1 is power off, 3 is restart) does not go through it. The restart setting above already uses it at almost the same point, and that worked on the phone.
+- **The function is not told whether it is a restart.** A device driver can ask for that earlier, with `WdfDeviceGetSystemPowerAction` when its device is turned off.
+
+[`munchpower`](../windows/munchpower) is a first version that only takes notes: it records what it would have done, and Windows adds the record to the crash dump. It has not run on the phone yet. `tools/munch-power-record.py` prints the record.
 
 ## Resuming, works
 

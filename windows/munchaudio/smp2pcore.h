@@ -25,6 +25,9 @@ bool Smp2pStart(SMP2P *Link, const SMEM *Smem);
 // The ADSP's state bits; 0 while it has not published any.
 uint32_t Smp2pState(const SMP2P *Link);
 
+// Both signals are needed, and they can come in any order.
+bool Smp2pIsUp(uint32_t State);
+
 // Answer the ADSP's handshake.  True if its doorbell has to be rung.
 bool Smp2pPoll(SMP2P *Link);
 

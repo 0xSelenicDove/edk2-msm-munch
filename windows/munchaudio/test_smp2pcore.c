@@ -40,10 +40,20 @@ static uint32_t AddTheirs(uint32_t Version, uint32_t State)
     return At;
 }
 
+static void TestIsUp(void)
+{
+    assert(!Smp2pIsUp(0) && !Smp2pIsUp(ADSP_READY));
+    assert(!Smp2pIsUp(ADSP_HANDOVER));                                  // seen on munch: ready came a moment later
+    assert(Smp2pIsUp(ADSP_READY | ADSP_HANDOVER));
+    assert(!Smp2pIsUp(ADSP_READY | ADSP_HANDOVER | ADSP_CRASHED));
+    assert(!Smp2pIsUp(ADSP_READY | ADSP_HANDOVER | ADSP_STOPPED));
+}
+
 int main(void)
 {
     SMP2P Link;
 
+    TestIsUp();
     Reset();
     assert(Smp2pStart(&Link, &mSmem));
     assert(memcmp(mMemory + Link.Ours, "$SMP\x01\x01\0\0\0\0\x02\0\x10\0\x01\0\0\0\0\0master-kernel\0\0\0\0\0\0\0", 40) == 0);

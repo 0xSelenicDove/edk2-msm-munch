@@ -85,6 +85,11 @@ uint32_t Smp2pState(const SMP2P *Link)
     return Word != 0 ? SmemRead32(&Link->Smem, Word) : 0;
 }
 
+bool Smp2pIsUp(uint32_t State)
+{
+    return (State & (ADSP_READY | ADSP_HANDOVER | ADSP_STOPPED | ADSP_CRASHED)) == (ADSP_READY | ADSP_HANDOVER);
+}
+
 void Smp2pForget(const SMP2P *Link)
 {
     uint32_t Word = StateWord(Link);

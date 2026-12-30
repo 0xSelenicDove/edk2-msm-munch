@@ -22,7 +22,8 @@ folder `adsp` next to the driver files, and test signing. In an administrator Po
 powershell -ExecutionPolicy Bypass -File munchaudio-setup.ps1 install
 ```
 
-`remove` instead of `install` takes it off again. The log is `C:\Windows\Temp\munch-audio-driver.log`.
+The same command updates a driver that is already there; it does not need the folder `adsp` then. `remove` takes it off
+again. The log is `C:\Windows\Temp\munch-audio-driver.log`.
 
 If Windows crashes while the driver starts the hardware, the driver stays off after the restart and Device Manager shows
 code 10. `retry` instead of `install` lets it try again.

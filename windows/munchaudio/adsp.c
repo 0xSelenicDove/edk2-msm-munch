@@ -220,9 +220,9 @@ static bool WaitForReady(void)
         if ((State & ADSP_CRASHED) != 0) {
             return false;
         }
-        if ((State & ADSP_HANDOVER) != 0) {
+        if (Smp2pIsUp(State)) {
             mRailsOn = !PowerVoteRails(false);
-            return (State & ADSP_READY) != 0;
+            return true;
         }
         SleepMs(1);
     }

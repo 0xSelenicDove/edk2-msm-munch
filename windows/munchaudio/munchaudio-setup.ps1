@@ -2,6 +2,7 @@
 # "adsp" next to this file. Run in an administrator PowerShell, in the folder with the driver files:
 #   powershell -ExecutionPolicy Bypass -File munchaudio-setup.ps1 install
 #   powershell -ExecutionPolicy Bypass -File munchaudio-setup.ps1 remove
+# "install" also updates a driver that is already there; it does not need the folder "adsp" then.
 # If a start ended in a crash, the driver does not try again by itself. This allows another try:
 #   powershell -ExecutionPolicy Bypass -File munchaudio-setup.ps1 retry
 param([Parameter(Mandatory)][ValidateSet('install', 'remove', 'retry')][string]$Action)
@@ -18,9 +19,13 @@ $serviceKey = "HKLM:\SYSTEM\CurrentControlSet\Services\$name"
 Assert-Administrator
 switch ($Action) {
     'install' {
-        Assert-Files $PSScriptRoot "$name.inf", "$name.sys", "$name.cat", "$name-test.cer", 'adsp\adsp.mdt'
-        New-Item -ItemType Directory -Force $firmware | Out-Null
-        Copy-Item (Join-Path $PSScriptRoot 'adsp\adsp.*') $firmware
+        Assert-Files $PSScriptRoot "$name.inf", "$name.sys", "$name.cat", "$name-test.cer"
+        # An update can do without the folder "adsp".
+        if (-not (Test-Path (Join-Path $firmware 'adsp.mdt')) -or (Test-Path (Join-Path $PSScriptRoot 'adsp'))) {
+            Assert-Files $PSScriptRoot 'adsp\adsp.mdt'
+            New-Item -ItemType Directory -Force $firmware | Out-Null
+            Copy-Item (Join-Path $PSScriptRoot 'adsp\adsp.*') $firmware
+        }
         Write-VolumeCache -DriveLetter $env:SystemDrive[0]
         Install-RootDriver $name $hardwareId $mediaClass $PSScriptRoot
     }

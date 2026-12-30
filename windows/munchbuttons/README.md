@@ -1,6 +1,6 @@
 # munchbuttons - volume keys on munch
 
-A small Windows driver that turns the two volume keys into a normal volume control. **Not tried on the phone yet.** It
+A small Windows driver that turns the two volume keys into a normal volume control. Works on the phone (2026-12-30). It
 needs no change of the firmware.
 
 Volume up is GPIO 6 of the PM8150 power chip, volume down its reset key input. The driver only reads them, 50 times per

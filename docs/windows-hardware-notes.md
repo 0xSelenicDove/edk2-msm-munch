@@ -72,7 +72,9 @@ See the [PCIe/Wi-Fi investigation](pcie-wifi-experiment.md) for the bring-up log
 
 ## Bluetooth (QCA6390)
 
-Bluetooth works in Windows on the test phone (2026-12-29): pairing, headset audio while streaming music from the internet, and signing in with a passkey from another device. It also came back after a restart and after a few seconds of sleep. Longer sleep, battery use and headset microphones still need testing.
+Bluetooth works in Windows on the test phone (2026-12-29): pairing, headset audio while streaming music from the internet, and signing in with a passkey from another device. It also came back after a restart and after a few seconds of sleep. Longer sleep still needs testing.
+
+Headset microphones do not work. For Bluetooth on a UART, Windows requires that call audio bypasses the Bluetooth driver and goes straight to the audio hardware. Qualcomm's driver sends it over SLIMbus to the audio processor, which has no working Windows driver on this phone. Music is not affected.
 
 The repository has only part of what Windows needs. The rest belongs to Qualcomm and cannot be published here, so there is no ready-made package. A script builds it on your own computer from files that you supply.
 

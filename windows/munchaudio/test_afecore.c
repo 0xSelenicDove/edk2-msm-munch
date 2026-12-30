@@ -22,6 +22,12 @@ int main(void)
     assert(M.Opcode == 0x100F3 && M.Length == sizeof(Clock) && memcmp(M.Words, &Clock, sizeof(Clock)) == 0);
     M = AfeSpeakerClock(false);
     assert(M.Words[11] == 0);
+    M = AfeClock(AFE_CLOCK_TX_CORE, 19200000, true);
+    assert(M.Words[8] == 0x30C && M.Words[9] == 19200000 && M.Words[11] == 1);
+    M = AfePower(AFE_BLOCK_CODEC);
+    assert(M.Service == 4 && M.Opcode == 0x100F4 && M.Length == 12 && M.Words[0] == 4 && strcmp((char *)&M.Words[1], "munch") == 0);
+    M = AfePowerOff(AFE_BLOCK_MACRO, 0x1234);
+    assert(M.Opcode == 0x100F6 && M.Length == 8 && M.Words[0] == 3 && M.Words[1] == 0x1234);
     M = AfeSpeakerPort(true);
     assert(M.Opcode == 0x100E5 && M.Length == 4 && M.Words[0] == 0x1004);
     assert(AfeSpeakerPort(false).Opcode == 0x100E6);

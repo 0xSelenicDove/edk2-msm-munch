@@ -5,7 +5,9 @@
 # "install" also updates a driver that is already there; it does not need the folder "adsp" then.
 # If a start ended in a crash, the driver does not try again by itself. This allows another try:
 #   powershell -ExecutionPolicy Bypass -File munchaudio-setup.ps1 retry
-param([Parameter(Mandatory)][ValidateSet('install', 'remove', 'retry')][string]$Action)
+# Looks for the microphone chip, records nothing. The results are in C:\Windows\Temp\munch-audio-driver.log:
+#   powershell -ExecutionPolicy Bypass -File munchaudio-setup.ps1 mictest
+param([Parameter(Mandatory)][ValidateSet('install', 'remove', 'retry', 'mictest')][string]$Action)
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'root-driver.ps1')
@@ -15,6 +17,14 @@ $hardwareId = 'Root\MunchAudio'
 $mediaClass = '4D36E96C-E325-11CE-BFC1-08002BE10318'
 $firmware = Join-Path $env:SystemRoot 'System32\drivers\munch-audio'
 $serviceKey = "HKLM:\SYSTEM\CurrentControlSet\Services\$name"
+
+# Stores a value for the driver and restarts it.
+function Restart-Sound([string]$ValueName, [int]$Value) {
+    if (@(Get-RootDevice $hardwareId).Count -eq 0) { throw "$name is not installed. Nothing was changed." }
+    Set-ItemProperty $serviceKey -Name $ValueName -Value $Value -Type DWord
+    foreach ($device in @(Get-RootDevice $hardwareId)) { Invoke-PnpUtil /restart-device $device.PNPDeviceID }
+    Get-RootDevice $hardwareId | Format-List Name, Status, ConfigManagerErrorCode
+}
 
 Assert-Administrator
 switch ($Action) {
@@ -33,10 +43,9 @@ switch ($Action) {
         Remove-RootDriver $name $hardwareId
         if (Test-Path $firmware) { Remove-Item $firmware -Recurse }
     }
-    'retry' {
-        if (@(Get-RootDevice $hardwareId).Count -eq 0) { throw "$name is not installed. Nothing was changed." }
-        Set-ItemProperty $serviceKey -Name StartPending -Value 0 -Type DWord
-        foreach ($device in @(Get-RootDevice $hardwareId)) { Invoke-PnpUtil /restart-device $device.PNPDeviceID }
-        Get-RootDevice $hardwareId | Format-List Name, Status, ConfigManagerErrorCode
+    'retry' { Restart-Sound StartPending 0 }
+    'mictest' {
+        Restart-Sound MicTest 1
+        Get-Content (Join-Path $env:SystemRoot 'Temp\munch-audio-driver.log') -Tail 90
     }
 }

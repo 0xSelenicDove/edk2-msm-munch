@@ -38,6 +38,8 @@
     <ClCompile Include="wave.cpp" />
     <ClCompile Include="playback.c" />
     <ClCompile Include="guard.c" />
+    <ClCompile Include="micprobe.c" />
+    <ClCompile Include="swrcore.c" />
     <ClCompile Include="adsp.c" />
     <ClCompile Include="firmwarecalls.c" />
     <ClCompile Include="platform.c" />

@@ -22,15 +22,39 @@ static uint32_t Pair(uint32_t Low, uint32_t High)
     return Low | (High << 16);
 }
 
-APR_MESSAGE AfeSpeakerClock(bool On)
+APR_MESSAGE AfePower(uint32_t Block)
+{
+    // After the block: who asks, 8 characters.
+    APR_MESSAGE Message = { AFE_SERVICE, 0, AFE_POWER_ON, 12U, { 0, 0x636E756DU, 0x00000068U } };
+
+    Message.Words[0] = Block;
+    return Message;
+}
+
+APR_MESSAGE AfePowerOff(uint32_t Block, uint32_t Handle)
+{
+    APR_MESSAGE Message = { AFE_SERVICE, 0, AFE_POWER_OFF, 8U, { 0 } };
+
+    Message.Words[0] = Block;
+    Message.Words[1] = Handle;
+    return Message;
+}
+
+APR_MESSAGE AfeClock(uint32_t Clock, uint32_t Hz, bool On)
 {
     APR_MESSAGE Message = { AFE_SERVICE, 0, AFE_SET_SERVICE, ENVELOPE + PARAM_HEADER + 20U,
         { PARAM_HEADER + 20U, 0, 0, 0, MODULE_CLOCK, PARAM_CLOCK, 20U,
-          1U, CLOCK_TERTIARY, 0, CLOCK_NO_DIVIDER, 0 } };
+          1U, 0, 0, CLOCK_NO_DIVIDER, 0 } };
 
-    Message.Words[9] = SAMPLE_RATE * SAMPLE_BITS * SLOTS;
+    Message.Words[8] = Clock;
+    Message.Words[9] = Hz;
     Message.Words[11] = On ? 1U : 0U;
     return Message;
+}
+
+APR_MESSAGE AfeSpeakerClock(bool On)
+{
+    return AfeClock(CLOCK_TERTIARY, SAMPLE_RATE * SAMPLE_BITS * SLOTS, On);
 }
 
 APR_MESSAGE AfeSpeakerFormat(void)

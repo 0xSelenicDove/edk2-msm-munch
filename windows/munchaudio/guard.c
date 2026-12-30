@@ -3,14 +3,14 @@
 #include "guard.h"
 #include "../munchuart/filelog.h"
 
-#define VALUE_NAME  L"StartPending"
-
 typedef struct {
     KEY_VALUE_PARTIAL_INFORMATION Header;
     UCHAR                         Rest[sizeof(ULONG)];
 } VALUE_BUFFER;
 
 static UNICODE_STRING mPath;
+static UNICODE_STRING mStartPending = RTL_CONSTANT_STRING(L"StartPending");
+static UNICODE_STRING mMicTest = RTL_CONSTANT_STRING(L"MicTest");
 
 NTSTATUS GuardInit(PCUNICODE_STRING RegistryPath)
 {
@@ -46,18 +46,17 @@ static HANDLE OpenKey(void)
     return Key;
 }
 
-bool GuardIsArmed(void)
+static bool IsSet(PUNICODE_STRING Name)
 {
-    UNICODE_STRING Name = RTL_CONSTANT_STRING(VALUE_NAME);
-    VALUE_BUFFER   Value;
-    ULONG          Length;
-    ULONG          Data = 0;
-    HANDLE         Key = OpenKey();
+    VALUE_BUFFER Value;
+    ULONG        Length;
+    ULONG        Data = 0;
+    HANDLE       Key = OpenKey();
 
     if (Key == NULL) {
         return false;
     }
-    if (NT_SUCCESS(ZwQueryValueKey(Key, &Name, KeyValuePartialInformation, &Value, sizeof(Value), &Length)) &&
+    if (NT_SUCCESS(ZwQueryValueKey(Key, Name, KeyValuePartialInformation, &Value, sizeof(Value), &Length)) &&
         Value.Header.Type == REG_DWORD && Value.Header.DataLength == sizeof(Data)) {
         RtlCopyMemory(&Data, Value.Header.Data, sizeof(Data));
     }
@@ -65,32 +64,43 @@ bool GuardIsArmed(void)
     return Data != 0;
 }
 
-static void Set(ULONG Data, bool Flush)
+static bool Set(PUNICODE_STRING Name, ULONG Data, bool Flush)
 {
-    UNICODE_STRING Name = RTL_CONSTANT_STRING(VALUE_NAME);
-    HANDLE         Key = OpenKey();
-    NTSTATUS       Status;
+    HANDLE   Key = OpenKey();
+    NTSTATUS Status;
 
     if (Key == NULL) {
-        return;
+        return false;
     }
-    Status = ZwSetValueKey(Key, &Name, 0, REG_DWORD, &Data, sizeof(Data));
+    Status = ZwSetValueKey(Key, Name, 0, REG_DWORD, &Data, sizeof(Data));
     if (NT_SUCCESS(Status) && Flush) {
         Status = ZwFlushKey(Key);
     }
     if (!NT_SUCCESS(Status)) {
-        LogF("guard: cannot store %lu, status 0x%08x", Data, Status);
+        LogF("guard: cannot store %wZ, status 0x%08x", Name, Status);
     }
     (void)ZwClose(Key);
+    return NT_SUCCESS(Status);
+}
+
+bool GuardIsArmed(void)
+{
+    return IsSet(&mStartPending);
 }
 
 void GuardArm(void)
 {
-    Set(1, true);
+    (void)Set(&mStartPending, 1, true);
 }
 
 // Not flushed: that could take longer than the sound that is waiting in the buffer.  Windows writes it soon.
 void GuardDisarm(void)
 {
-    Set(0, false);
+    (void)Set(&mStartPending, 0, false);
+}
+
+// Taken back on disk first, so that a crash in the test cannot repeat itself.
+bool GuardTakeMicTest(void)
+{
+    return IsSet(&mMicTest) && Set(&mMicTest, 0, true);
 }

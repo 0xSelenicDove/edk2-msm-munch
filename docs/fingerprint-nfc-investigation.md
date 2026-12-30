@@ -2,7 +2,7 @@
 
 **English** | [简体中文](fingerprint-nfc-investigation.zh-CN.md)
 
-Notes from the 2026-12-28 source review, updated with the phone test of 2026-12-29. NFC works in Windows with the `munchnfc` driver: a FIDO2 security key registers and signs in over NFC.
+Notes from the 2026-12-28 source review, updated with the phone test of 2026-12-29. NFC works in Windows with the `munchnfc` driver: a FIDO2 security key registers and signs in over NFC, and touching the tag in a pair of Bluetooth earphones makes Windows offer to set them up.
 
 ## NFC
 
@@ -33,7 +33,7 @@ The touchscreen uses serial engine 4 on the same QUP wrapper. The clock setup an
 2. An ACPI device (`MNFC0001`, `nfc.asl`) gives Windows the serial engine's registers and the enable, download and interrupt pins. It stays hidden if the firmware left the engine's clocks off, because touching the engine then would hang the phone. **Done, works on the phone.**
 3. `munchnfc` (`windows/munchnfc`) is a UMDF 2 client for NfcCx. This port has no Windows I2C or GPIO driver, so it maps the registers itself and polls the interrupt pin. No kernel helper is needed. **Done, works on the phone.**
 4. Install both on the phone and try them. **Done (2026-12-29).** On webauthn.io, a FIDO2 security key with a PIN completed both registration and authentication over NFC. The chip therefore gets its radio clock without Android. Another device confirmed that the key holds the new credential. The key also works after one minute of sleep.
-5. Test ordinary NDEF tags and longer sleep.
+5. Test ordinary tags and longer sleep. **Partly done (2026-12-29).** Windows showed its setup notification for a pair of Bluetooth earphones as soon as their NFC tag touched the phone.
 
 ### The Windows driver
 
@@ -44,7 +44,7 @@ The touchscreen uses serial engine 4 on the same QUP wrapper. The clock setup an
 - The `Build munchnfc` workflow makes a test-signed package. Pre-releases and releases after v1.1.0 include it as `munchnfc-arm64.zip`. It needs firmware with the `MNFC0001` device, Windows test signing, and `munchnfc-test.cer` in the machine's Trusted Root and Trusted Publishers stores. Then run `pnputil /add-driver munchnfc.inf /install`.
 
 ### Unknown
-- Ordinary NDEF tags, such as stickers. Only a FIDO2 key has been tried.
+- Other ordinary tags, such as NDEF stickers, and writing to tags. Only a FIDO2 key and an earphone pairing tag have been tried.
 - Sleep longer than one minute.
 - Reading range. The key has to be lined up carefully with the antenna. This has not been compared with Android.
 - Contactless payments need the secure element and wallet support. This investigation covers NFC tags.

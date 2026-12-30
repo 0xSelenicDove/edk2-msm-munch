@@ -46,6 +46,19 @@
 
 测试驱动在 `test/munch-psci-hvc` 分支上。它会让手机在 Windows 启动前卡死，请勿合并或安装。
 
+### 绕过该调用的两种方法
+
+2026-12-30 通过阅读内核代码发现。两种方法都不修补 Windows，也不改动固件。
+
+**用重启代替断电（仅限休眠）。** Windows 启动时读取 `HKLM\SYSTEM\CurrentControlSet\Control\Session Manager` 下的 `PowerPolicySimulate`，并保存在 `nt+0xd7e4ec`。设置第 12 位（`0x1000`）后，写完休眠镜像时会发生以下情况：
+
+1. 睡眠处理函数（`nt+0xa67c1c`）要么立即重启，要么跳过 `MEM_PROTECT` 并返回 `0xC00000C0`。
+2. 在后一种情况下，调用者（`nt+0xa723fc`）检查的正是这个值，然后重启。
+
+手机应当会重启并恢复会话，而不是保持关机。因此这只是对恢复过程的测试，不是最终修复。微软没有公开说明这个设置。它对关机无效，因为关机在另一条路径（`nt+0xa6a1f0`）上进行该调用。
+
+**小型驱动（休眠和关机）。** 就在 `MEM_PROTECT` 之前，两条路径都会调用一个列表中的所有函数（`nt+0xa6a160`）。内核驱动可以用 `ZwPowerInformation` 添加函数：信息级别 39，输入 24 字节，依次为准备休眠镜像时调用的函数、断电前调用的函数和上下文指针。调用这两个函数前都不检查 NULL。第二个函数可以自行发出 PSCI 调用 `SYSTEM_OFF` 或 `SYSTEM_RESET`（固件声称支持），这样 Windows 就不会执行到 `MEM_PROTECT`。驱动需要知道用户选择的是关机还是重启。应先测试恢复：如果无法恢复，驱动只能带来干净的断电。
+
 ## 恢复会话，未解决
 
 | 测试 | 下次启动时的错误 |
@@ -53,8 +66,28 @@
 | 加入 FACS 之前（2026-12-29） | `0xC000007B` |
 | 加入 FACS，关闭崩溃转储 | `0xC0000225` |
 | 加入 FACS，开启崩溃转储 | `0xC0000001` |
+| 加入 FACS 并使用重启设置（2026-12-30） | `0xC0000225` |
 
-目前不清楚这是由 0xA0 崩溃引起的，还是恢复过程本身另有问题。只有先解决断电前的崩溃，才能继续测试。
+最后一次测试使用了[重启设置](#绕过该调用的两种方法)。手机自行重启，日志中也没有崩溃报告，说明该设置有效，避开了 0xA0 崩溃。但 Windows 仍未恢复会话，所以恢复过程本身另有问题。`0xC0000225` 的意思是“未找到”，缺少的是固件的 SMBIOS 表。
+
+**查找过程（2026-12-30）。** Windows 只记录状态代码，但恢复加载程序还为每个步骤分配了编号。在恢复项上把选项 `0x15000081`（`logcontrol`）设为 `0x30` 后，它会显示这个编号。屏幕录像中，在 Windows 徽标遮住文字之前约一秒内可以看到：
+
+`Boot Diag Error. Code: 0x4060000a Status: 0xc0000225`
+
+在 `winresume.efi` 中，这是 `0x7b50` 处的步骤。它先查找 SMBIOS 3 表，再查找旧版表，如果固件两者都没有，就会停止。
+
+**为什么没有这个表。** 只有其他驱动添加数据后，`SmbiosDxe` 才会发布该表。这项工作由 `PlatformSmbiosDxe` 完成，但它要等待内核 FDT 协议。提供该协议的 `KernelFdtDxe` 在 2026-08-18 与 SimpleInit 菜单一起被关闭（e11af5d）。
+
+**修复方法，尚未构建或测试。** 在 `sm8250.fdf` 中重新启用 `KernelFdtDxe`，但不启用 SimpleInit。恢复过程的后续步骤仍可能失败。此外，Windows 将首次从 SMBIOS 读到手机的型号和序列号，可能会视为硬件变更。
+
+重复测试的步骤：
+
+1. 在管理员命令提示符中运行 [`munch-hibernate-test.cmd on`](../tools/windows/munch-hibernate-test.cmd)，然后重启一次 Windows。
+2. 保存工作，在记事本中输入一些文字并保持打开，然后运行 `shutdown /h`。手机应当会自行重启。
+3. 中途不要启动 Android：在 Windows 恢复之前改动 Windows 分区可能会损坏文件。
+4. 要查看步骤编号，请在休眠前运行 `munch-hibernate-test.cmd codes`，并从重启开始录下屏幕，直到出现 Windows。用 `nocodes` 撤销。
+5. 运行 `munch-hibernate-test.cmd result`。事件 27 中的启动类型 `0x2` 表示恢复成功。`munch-hibernate-test.cmd collect` 会把恢复加载程序和相关设置保存为 zip 文件。
+6. 要撤销重启设置，请运行 `munch-hibernate-test.cmd off` 并重启。
 
 ## 更深的睡眠，暂不可用
 

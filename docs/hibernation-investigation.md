@@ -46,6 +46,19 @@ A test driver asked the secure firmware directly, before Windows started:
 
 The test driver is on the branch `test/munch-psci-hvc`. It hangs the phone before Windows starts, so do not merge or install it.
 
+### Two ways around the call
+
+Found on 2026-12-30 by reading the kernel code. Neither patches Windows or changes the firmware.
+
+**Restart instead of powering off (hibernation only).** Windows reads the value `PowerPolicySimulate` under `HKLM\SYSTEM\CurrentControlSet\Control\Session Manager` when it starts and keeps it at `nt+0xd7e4ec`. With bit 12 (`0x1000`) set, this happens once the image is written:
+
+1. The sleep handler (`nt+0xa67c1c`) either restarts at once, or skips `MEM_PROTECT` and returns `0xC00000C0`.
+2. In the second case its caller (`nt+0xa723fc`) checks for exactly that value and restarts.
+
+The phone should then restart and resume, not stay off. That makes it a test of resuming, not a finished fix. The setting is not documented by Microsoft. It does not help with shutdown, which makes the call on another path (`nt+0xa6a1f0`).
+
+**A small driver (hibernation and shutdown).** Just before `MEM_PROTECT`, both paths call every function in a list (`nt+0xa6a160`). A kernel driver can add one with `ZwPowerInformation`, information level 39, 24 bytes of input: a function called while the hibernation image is prepared, a function called before power-off, and a context pointer. Both functions are called without a NULL check. The second one could make the PSCI call `SYSTEM_OFF` or `SYSTEM_RESET` itself, which the firmware lists as supported, so Windows would never reach `MEM_PROTECT`. It needs to know whether the user chose shut down or restart. Test resuming first: without it, the driver only gives a clean power-off.
+
 ## Resuming, not solved
 
 | Test | Error on the next start |
@@ -53,8 +66,28 @@ The test driver is on the branch `test/munch-psci-hvc`. It hangs the phone befor
 | Before the FACS fix (2026-12-29) | `0xC000007B` |
 | With the fix, crash dumps off | `0xC0000225` |
 | With the fix, crash dumps on | `0xC0000001` |
+| With the fix and the restart setting (2026-12-30) | `0xC0000225` |
 
-It is not known whether the 0xA0 crash causes this or whether resuming has a problem of its own. That can only be tested once the power-off crash is gone.
+The last test used the [restart setting](#two-ways-around-the-call). The phone restarted by itself and the log has no crash report, so the setting works and avoids the 0xA0 crash. Windows still did not resume, so resuming has a problem of its own. `0xC0000225` means "not found". What is missing is the firmware's SMBIOS table.
+
+**How it was found (2026-12-30).** Windows logs only the status, but the resume loader also has a number for each step. With option `0x15000081` (`logcontrol`) set to `0x30` on the resume entry, it prints that number. A video of the screen shows, for about a second before the Windows logo covers it:
+
+`Boot Diag Error. Code: 0x4060000a Status: 0xc0000225`
+
+In `winresume.efi` that is the step at `0x7b50`. It looks for the SMBIOS 3 table, then the older one, and stops if the firmware has neither.
+
+**Why there is no table.** `SmbiosDxe` publishes one only after another driver adds data. `PlatformSmbiosDxe` does that, but it waits for the kernel FDT protocol. The driver that provides it, `KernelFdtDxe`, was turned off on 2026-08-18 together with the SimpleInit menu (e11af5d).
+
+**The fix, not built or tested yet.** Turn on `KernelFdtDxe` again in `sm8250.fdf`, without SimpleInit. Later steps of the resume may still fail. Windows will also see the phone's model and serial number from SMBIOS, which it did not before, and may treat that as a hardware change.
+
+To repeat the test:
+
+1. In an elevated Command Prompt, run [`munch-hibernate-test.cmd on`](../tools/windows/munch-hibernate-test.cmd) and restart Windows once.
+2. Save your work, leave Notepad open with some text and run `shutdown /h`. The phone should restart by itself.
+3. Do not start Android in between: changing the Windows partition before Windows resumes can damage files.
+4. To see the step number, run `munch-hibernate-test.cmd codes` before hibernating and film the screen from the restart until Windows appears. `nocodes` undoes it.
+5. Run `munch-hibernate-test.cmd result`. Boot type `0x2` in event 27 is a resume. `munch-hibernate-test.cmd collect` saves the resume loader and settings in a zip file.
+6. To undo the restart setting, run `munch-hibernate-test.cmd off` and restart.
 
 ## Deeper sleep, not available
 

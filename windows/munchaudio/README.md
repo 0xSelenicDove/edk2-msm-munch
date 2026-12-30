@@ -8,8 +8,8 @@ There is no sound device in Windows yet. So far this folder holds `munchadsp`, a
    on both,
 4. switches the amps and the audio processor off again.
 
-On the phone (2026-12-30) both speakers have played beeps that the ADSP made itself. The tune from memory has not run on
-a phone yet. `ampsetup.c` refuses to switch an amp on with the booster on or a high gain, because there is no speaker
+On the phone (2026-12-30) both speakers have played beeps that the ADSP made itself. The tune from
+memory plays, too: all seven notes. `ampsetup.c` refuses to switch an amp on with the booster on or a high gain, because there is no speaker
 protection yet. Nothing is flashed.
 
 While the test runs, the ADSP can reach all memory below 4 GB (`smmucore.c`). That entry of the memory protection unit is

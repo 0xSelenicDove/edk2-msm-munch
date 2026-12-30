@@ -28,8 +28,9 @@ DSDT 把 `USB0` 声明为标准 ACPI xHCI 控制器（`PNP0D10`）。高通的 `
 *Build munchfts* 工作流用 NuGet 提供的 WDK 构建 ARM64 驱动并做测试签名。产物包括 `munchfts.sys`、`munchfts.inf`、`munchfts.cat` 和自签名证书 `munchfts-test.cer`。
 
 1. 按 [BCD 配置](https://github.com/0xSelenicDove/edk2-msm-munch/wiki/安装指南#bcd-配置)启用测试签名。
-2. 将 `munchfts-test.cer` 导入「受信任的根证书颁发机构」和「受信任的发布者」。
-3. 在管理员命令提示符中运行 `pnputil /add-driver munchfts.inf /install`，然后重启。INF 会把 `vhf` 加为下层筛选驱动。
+2. 从 v1.1.0 版本下载 [`munchfts-arm64.zip`](https://github.com/0xSelenicDove/edk2-msm-munch/releases/download/munch-v1.1.0/munchfts-arm64.zip) 并解压。
+3. 将 `munchfts-test.cer` 导入「受信任的根证书颁发机构」和「受信任的发布者」。
+4. 在管理员命令提示符中进入解压后的文件夹，运行 `pnputil /add-driver munchfts.inf /install`，然后重启。INF 会把 `vhf` 加为下层筛选驱动。
 
 驱动日志在 `C:\Windows\Temp\munchfts.log`。
 

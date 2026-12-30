@@ -27,8 +27,9 @@ The KMDF driver in `windows/munchfts` reads SE4 directly. It polls the FTS touch
 The *Build munchfts* workflow builds for ARM64 with the WDK from NuGet and test-signs the package. It produces `munchfts.sys`, `munchfts.inf`, `munchfts.cat` and the self-signed `munchfts-test.cer`.
 
 1. Enable test signing with the [BCD configuration](https://github.com/0xSelenicDove/edk2-msm-munch/wiki/Installation#bcd-configuration).
-2. Import `munchfts-test.cer` into *Trusted Root* and *Trusted Publishers*.
-3. Run `pnputil /add-driver munchfts.inf /install` from an elevated prompt, then restart. The INF adds `vhf` as a lower filter.
+2. Download [`munchfts-arm64.zip`](https://github.com/0xSelenicDove/edk2-msm-munch/releases/download/munch-v1.1.0/munchfts-arm64.zip) from release v1.1.0 and extract it.
+3. Import `munchfts-test.cer` into *Trusted Root* and *Trusted Publishers*.
+4. In the extracted folder, run `pnputil /add-driver munchfts.inf /install` from an elevated prompt, then restart. The INF adds `vhf` as a lower filter.
 
 The driver log is at `C:\Windows\Temp\munchfts.log`.
 

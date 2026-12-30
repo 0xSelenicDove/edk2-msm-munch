@@ -10,6 +10,11 @@
 
 #define LOG_LINE_MAX  320
 
+// Set to FILE_WRITE_THROUGH to keep the last lines when the phone resets.
+#ifndef MUNCH_LOG_OPTIONS
+#define MUNCH_LOG_OPTIONS  0
+#endif
+
 void LogF(const char *Format, ...)
 {
     char              Line[LOG_LINE_MAX];
@@ -37,7 +42,7 @@ void LogF(const char *Format, ...)
     InitializeObjectAttributes(&Attributes, &Name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
     if (!NT_SUCCESS(ZwCreateFile(&File, FILE_APPEND_DATA | SYNCHRONIZE, &Attributes, &Io, NULL, FILE_ATTRIBUTE_NORMAL,
                                  FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN_IF,
-                                 FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE, NULL, 0))) {
+                                 FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE | MUNCH_LOG_OPTIONS, NULL, 0))) {
         return;
     }
     Offset.HighPart = -1;

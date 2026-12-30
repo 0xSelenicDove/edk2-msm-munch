@@ -1,0 +1,55 @@
+name: Build munchadsp (Windows audio processor test)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/munch-audio]
+    paths:
+      - "windows/munchaudio/**"
+      - "windows/munchuart/filelog.*"
+      - ".github/workflows/build-munchadsp.yml"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test the parts without hardware
+        run: sh windows/munchaudio/run-tests.sh
+
+  build:
+    needs: test
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore WDK / SDK NuGet packages
+        working-directory: windows/munchaudio
+        run: |
+          Copy-Item ..\munchfts\Directory.Build.props .
+          nuget restore ..\munchfts\packages.config -PackagesDirectory .\packages\
+
+      - name: Build munchadsp.sys (ARM64)
+        working-directory: windows/munchaudio
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvarsall.bat" x64
+          msbuild munchadsp.vcxproj /p:Configuration=Release /p:Platform=ARM64 /v:m /m /nologo
+
+      - name: Test-sign
+        working-directory: windows/munchaudio
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          $sys = Get-ChildItem -Recurse -Filter munchadsp.sys | Select-Object -First 1
+          Copy-Item $sys.FullName out\munchadsp.sys
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=munchadsp test" -CertStoreLocation Cert:\CurrentUser\My
+          Set-AuthenticodeSignature -FilePath out\munchadsp.sys -Certificate $cert -HashAlgorithm SHA256 | Out-Null
+          if (-not (Get-AuthenticodeSignature out\munchadsp.sys).SignerCertificate) { throw "not signed" }
+          Copy-Item munch-adsp-test.cmd out\
+          Get-FileHash out\munchadsp.sys
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: munchadsp-arm64
+          path: windows/munchaudio/out/

@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" ToolsVersion="12.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Release|ARM64">
+      <Configuration>Release</Configuration>
+      <Platform>ARM64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{5E0A93C7-4B1D-4F68-9C27-A81F36D2B0E5}</ProjectGuid>
+    <RootNamespace>munchaudio</RootNamespace>
+    <Configuration Condition="'$(Configuration)' == ''">Release</Configuration>
+    <Platform Condition="'$(Platform)' == ''">ARM64</Platform>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <TargetVersion>Windows10</TargetVersion>
+    <UseDebugLibraries>False</UseDebugLibraries>
+    <DriverTargetPlatform>Universal</DriverTargetPlatform>
+    <DriverType>WDM</DriverType>
+    <PlatformToolset>WindowsKernelModeDriver10.0</PlatformToolset>
+    <ConfigurationType>Driver</ConfigurationType>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="ExtensionSettings">
+    <Import Project="$(VCTargetsPath)\BuildCustomizations\marmasm.props" />
+  </ImportGroup>
+  <PropertyGroup>
+    <IntDir>ARM64\munchaudio\</IntDir>
+    <OutDir>$(IntDir)</OutDir>
+    <TargetName>munchaudio</TargetName>
+    <EnableInf2cat>false</EnableInf2cat>
+    <SignMode>Off</SignMode>
+  </PropertyGroup>
+  <ItemGroup>
+    <ClCompile Include="adapter.cpp" />
+    <ClCompile Include="topology.cpp" />
+    <ClCompile Include="wave.cpp" />
+    <ClCompile Include="playback.c" />
+    <ClCompile Include="guard.c" />
+    <ClCompile Include="adsp.c" />
+    <ClCompile Include="firmwarecalls.c" />
+    <ClCompile Include="platform.c" />
+    <ClCompile Include="speakers.c" />
+    <ClCompile Include="stream.c" />
+    <ClCompile Include="afecore.c" />
+    <ClCompile Include="ampbus.c" />
+    <ClCompile Include="ampcore.c" />
+    <ClCompile Include="ampsetup.c" />
+    <ClCompile Include="glinkcore.c" />
+    <ClCompile Include="mdtcore.c" />
+    <ClCompile Include="smemcore.c" />
+    <ClCompile Include="smmucore.c" />
+    <ClCompile Include="smp2pcore.c" />
+    <ClCompile Include="streamcore.c" />
+    <ClCompile Include="playcore.c" />
+    <ClCompile Include="..\munchuart\filelog.c" />
+    <MARMASM Include="smc.asm" />
+    <Inf Include="munchaudio.inf" />
+  </ItemGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <WarningLevel>Level4</WarningLevel>
+      <TreatWarningAsError>true</TreatWarningAsError>
+      <PreprocessorDefinitions>MUNCH_LOG_NAME=L"munch-audio-driver.log";MUNCH_LOG_OPTIONS=FILE_WRITE_THROUGH;MUNCH_LOG_LIMIT=1048576;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <Link>
+      <AdditionalDependencies>$(DDK_LIB_PATH)\portcls.lib;$(DDK_LIB_PATH)\stdunk.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ImportGroup Label="ExtensionTargets">
+    <Import Project="$(VCTargetsPath)\BuildCustomizations\marmasm.targets" />
+  </ImportGroup>
+</Project>

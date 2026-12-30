@@ -11,31 +11,12 @@
 #include "../munchuart/filelog.h"
 
 #define FIRMWARE_FOLDER    L"\\??\\C:\\munch-audio\\adsp"
-#define AVCS_GET_STATE     0x0001290CU
-#define ANSWER_TIMEOUT_MS  1000U
-#define SERVICE_START_MS   3000U
 
 DRIVER_INITIALIZE DriverEntry;
 DRIVER_UNLOAD     AudioTestUnload;
 KSTART_ROUTINE    AudioTestThread;
 
 static PETHREAD mThread;
-
-static bool WaitForServices(void)
-{
-    static APR_REPLY Reply;
-    APR_MESSAGE      Message = { APR_SERVICE_CORE, 0, AVCS_GET_STATE, 0, { 0 } };
-    ULONG64          End = NowMs() + SERVICE_START_MS;
-
-    do {
-        if (AdspCommand(&Message, ANSWER_TIMEOUT_MS, &Reply) && Reply.Opcode == AVCS_GET_STATE + 1 &&
-            Reply.Length >= 4 && Reply.Words[0] != 0) {
-            return true;
-        }
-        SleepMs(50);
-    } while (NowMs() < End);
-    return false;
-}
 
 static void PlayTune(void)
 {
@@ -54,7 +35,7 @@ static void PlayTest(void)
 
     LogF("result: ADSP %s", Started ? "STARTED" : "not started");
     if (Started) {
-        bool Ready = WaitForServices();
+        bool Ready = AdspWaitForServices();
 
         LogF("result: audio service %s", Ready ? "READY" : "not ready");
         if (Ready) {

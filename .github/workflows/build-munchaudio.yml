@@ -1,0 +1,72 @@
+name: Build munchaudio (Windows sound device)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/munch-audio]
+    paths:
+      - "windows/munchaudio/**"
+      - "windows/munchuart/filelog.*"
+      - ".github/workflows/build-munchaudio.yml"
+
+# build-munchadsp.yml tests the parts without hardware.
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/cache@v4
+        with:
+          path: windows/munchaudio/packages
+          key: wdk-${{ hashFiles('windows/munchfts/packages.config') }}
+
+      - name: Restore WDK / SDK NuGet packages
+        working-directory: windows/munchaudio
+        run: |
+          Copy-Item ..\munchfts\Directory.Build.props .
+          nuget restore ..\munchfts\packages.config -PackagesDirectory .\packages\
+
+      - name: Check the setup script
+        working-directory: windows/munchaudio
+        shell: powershell
+        run: |
+          $errors = $null
+          $path = Join-Path $PWD munchaudio-setup.ps1
+          $tree = [Management.Automation.Language.Parser]::ParseFile($path, [ref]$null, [ref]$errors)
+          if ($errors) { $errors | Out-String | Write-Host; throw "syntax errors" }
+          $source = $tree.FindAll({ $args[0] -is [Management.Automation.Language.StringConstantExpressionAst] -and $args[0].StringConstantType -eq 'SingleQuotedHereString' }, $true)
+          Add-Type -TypeDefinition $source[0].Value
+
+      - name: Build munchaudio.sys (ARM64)
+        working-directory: windows/munchaudio
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvarsall.bat" x64
+          msbuild munchaudio.vcxproj /p:Configuration=Release /p:Platform=ARM64 /v:m /m /nologo
+
+      - name: Collect, test-sign and package
+        working-directory: windows/munchaudio
+        shell: pwsh
+        run: |
+          $name = "munchaudio"
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          Copy-Item "ARM64\$name\$name.sys", "ARM64\$name\$name.inf", "$name-setup.ps1" out\
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=$name test" -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddYears(10)
+          Export-Certificate -Cert $cert -FilePath "out\$name-test.cer" | Out-Null
+          Set-AuthenticodeSignature -FilePath "out\$name.sys" -Certificate $cert -HashAlgorithm SHA256 | Out-Null
+          $inf2cat = Get-ChildItem -Recurse -Path packages, "C:\Program Files (x86)\Windows Kits\10" -Filter Inf2Cat.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $inf2cat) { throw "Inf2Cat not found" }
+          & $inf2cat.FullName /driver:out /os:10_NI_ARM64,10_GE_ARM64 /uselocaltime
+          if (-not (Test-Path "out\$name.cat")) { throw "no catalog" }
+          Set-AuthenticodeSignature -FilePath "out\$name.cat" -Certificate $cert -HashAlgorithm SHA256 | Out-Null
+          foreach ($file in "out\$name.sys", "out\$name.cat") {
+            if (-not (Get-AuthenticodeSignature $file).SignerCertificate) { throw "$file is not signed" }
+          }
+          Get-Content "out\$name.inf"
+          Get-ChildItem out | Get-FileHash | Format-List Path, Hash
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: munchaudio-arm64
+          path: windows/munchaudio/out/

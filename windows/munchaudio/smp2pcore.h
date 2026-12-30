@@ -29,3 +29,6 @@ uint32_t Smp2pState(const SMP2P *Link);
 bool Smp2pPoll(SMP2P *Link);
 
 void Smp2pRequestStop(const SMP2P *Link);
+
+// Forget the state bits of an ADSP that is switched off.  Otherwise the next start would take them for its own.
+void Smp2pForget(const SMP2P *Link);

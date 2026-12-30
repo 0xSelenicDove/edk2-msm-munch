@@ -7,7 +7,7 @@ trap 'rm -rf "$out"' EXIT
 run() {
   test=$1
   shift
-  "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -o "$out/$test" "test_$test.c" "$@"
+  "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -o "$out/$test" "test_$test.c" "$@" -lm
   "$out/$test"
 }
 run smemcore smemcore.c
@@ -20,3 +20,4 @@ run afecore afecore.c
 run streamcore streamcore.c
 run tunecore tunecore.c
 run smmucore smmucore.c
+run playcore playcore.c

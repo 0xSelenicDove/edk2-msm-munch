@@ -14,14 +14,15 @@
 #define ADSP_STREAM_ID      0x1801U             // the audio processor's accesses to sound buffers
 #define ADSP_STREAM_BITS    (1ULL << 32)        // selects that stream in the addresses we hand over
 #define HIGHEST_ADDRESS     0xFFFFFFFFLL        // the audio processor passes on 32 address bits
-#define BLOCKS              8U
-#define BLOCK_FRAMES        480U                // 10 ms
-#define BLOCK_BYTES         (BLOCK_FRAMES * 4U)
+#define BLOCKS              STREAM_BLOCKS
+#define BLOCK_BYTES         (STREAM_BLOCK_FRAMES * 4U)
 #define BLOCK_DISTANCE      PAGE_SIZE           // the audio processor wants aligned blocks
 #define BUFFER_SIZE         (BLOCKS * BLOCK_DISTANCE)
 #define ALL_BLOCKS          ((1U << BLOCKS) - 1U)
 #define STALL_MS            500U
 #define CHECK_MS            250U
+#define POLL_MS             2U
+#define TIMER_100NS         10000U              // 1 ms; the usual 15.6 ms would eat most of the reserve
 
 static volatile UCHAR *mSmmu;
 static SMMU_PASS       mPass;
@@ -71,24 +72,37 @@ static bool OpenMemory(void)
     PHYSICAL_ADDRESS Low = { 0 };
     PHYSICAL_ADDRESS High;
     PHYSICAL_ADDRESS Boundary = { 0 };
-    ULONG64          Address;
-    bool             Allowed;
 
+    if (mBuffer != NULL && mSmmu != NULL) {
+        return true;
+    }
     High.QuadPart = HIGHEST_ADDRESS;
-    mBuffer = MmAllocateContiguousMemorySpecifyCache(BUFFER_SIZE, Low, High, Boundary, MmWriteCombined);
-    mSmmu = MapDevice(SMMU_BASE, SMMU_REGISTERS);
+    if (mBuffer == NULL) {
+        mBuffer = MmAllocateContiguousMemorySpecifyCache(BUFFER_SIZE, Low, High, Boundary, MmWriteCombined);
+    }
+    if (mSmmu == NULL) {
+        mSmmu = MapDevice(SMMU_BASE, SMMU_REGISTERS);
+    }
     if (mBuffer == NULL || mSmmu == NULL) {
         LogF("stream: no memory");
         return false;
     }
-    RtlZeroMemory(mBuffer, BUFFER_SIZE);
-    __dsb(_ARM64_BARRIER_SY);
-    Address = (ULONG64)MmGetPhysicalAddress(mBuffer).QuadPart;
-    mBufferAddress = Address | ADSP_STREAM_BITS;
-    Allowed = SmmuAllow(&mSmmuIo, ADSP_STREAM_ID, &mPass);
+    mBufferAddress = (ULONG64)MmGetPhysicalAddress(mBuffer).QuadPart | ADSP_STREAM_BITS;
+    return true;
+}
+
+// Asked before every stream: the entry may be gone after the phone slept.
+static bool AllowMemory(void)
+{
+    SMMU_PASS Pass;
+    bool      Allowed = SmmuAllow(&mSmmuIo, ADSP_STREAM_ID, &Pass);
+
+    if (Pass.Changed || !mPass.Changed) {
+        mPass = Pass;                           // else: still our own entry, keep what it replaced
+    }
     LogF("result: memory access %s, buffer 0x%llx, entry %u was 0x%08x 0x%08x, %s, bank at 0x%x",
-         Allowed ? "ALLOWED" : "not allowed", Address, mPass.Entry, mPass.OldMatch, mPass.OldRoute,
-         mPass.Changed ? "changed" : "not changed", mPass.BankOffset);
+         Allowed ? "ALLOWED" : "not allowed", mBufferAddress, Pass.Entry, Pass.OldMatch, Pass.OldRoute,
+         Pass.Changed ? "changed" : "not changed", Pass.BankOffset);
     return Allowed;
 }
 
@@ -99,9 +113,11 @@ bool StreamStart(void)
     mFailed = 0;
     mFree = ALL_BLOCKS;
     AdspListen(BlockDone);
-    if (!OpenMemory()) {
+    if (!OpenMemory() || !AllowMemory()) {
         return false;
     }
+    RtlZeroMemory(mBuffer, BUFFER_SIZE);
+    __dsb(_ARM64_BARRIER_SY);
     mMapped = AdspRequest("stream memory", StreamMap(mBufferAddress, BUFFER_SIZE), STREAM_MAPPED, &Reply);
     mHandle = Reply.Words[0];
     if (!mMapped) {
@@ -130,7 +146,7 @@ static bool SendBlock(ULONG Block)
 static bool FillBlocks(STREAM_FILL *Fill, uint32_t *Position, ULONG *Next, bool *Ended)
 {
     while (!*Ended && (mFree & (1U << *Next)) != 0) {
-        uint32_t Frames = Fill((int16_t *)(mBuffer + *Next * BLOCK_DISTANCE), BLOCK_FRAMES, *Position);
+        uint32_t Frames = Fill((int16_t *)(mBuffer + *Next * BLOCK_DISTANCE), STREAM_BLOCK_FRAMES, *Position);
 
         if (Frames == 0) {
             *Ended = true;
@@ -152,7 +168,7 @@ static void LogFaults(void)
          Fault.AddressLow, Fault.Syndrome, Fault.GlobalStatus, Fault.GlobalStream);
 }
 
-bool StreamPlay(STREAM_FILL *Fill, STREAM_CHECK *Check)
+static bool Play(STREAM_FILL *Fill, STREAM_CHECK *Check)
 {
     ULONG64  Begin = NowMs();
     ULONG64  LastBack = Begin;
@@ -182,11 +198,21 @@ bool StreamPlay(STREAM_FILL *Fill, STREAM_CHECK *Check)
             LastCheck = NowMs();
             Ok = Check();
         }
-        SleepMs(1);
+        SleepMs(POLL_MS);
     }
     LogF("result: stream %s, %u frames in %llu ms, %lu gaps, %lu failed blocks", Ok ? "PLAYED" : "stopped early",
          Position, NowMs() - Begin, Gaps, mFailed);
     LogFaults();
+    return Ok;
+}
+
+bool StreamPlay(STREAM_FILL *Fill, STREAM_CHECK *Check)
+{
+    bool Ok;
+
+    (void)ExSetTimerResolution(TIMER_100NS, TRUE);
+    Ok = Play(Fill, Check);
+    (void)ExSetTimerResolution(0, FALSE);
     return Ok;
 }
 
@@ -211,6 +237,7 @@ void StreamFree(void)
 {
     if (mSmmu != NULL) {
         SmmuRestore(&mSmmuIo, &mPass);
+        RtlZeroMemory(&mPass, sizeof(mPass));
         Unmap(mSmmu, SMMU_REGISTERS);
         mSmmu = NULL;
     }

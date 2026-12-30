@@ -60,7 +60,15 @@ int main(void)
     Smp2pRequestStop(&Link);
     assert(SmemRead32(&mSmem, Link.Ours + 36) == 1);
 
+    SmemWrite32(&mSmem, At + 56, ADSP_READY | ADSP_STOPPED);            // switched off, then started again
+    Smp2pForget(&Link);
+    assert(Smp2pState(&Link) == 0 && memcmp(mMemory + At + 40, "slave-kernel", 13) == 0);
+    assert(Smp2pStart(&Link, &mSmem) && SmemRead32(&mSmem, Link.Ours + 36) == 0);
+    SmemWrite32(&mSmem, At + 56, ADSP_READY);
+    assert(Smp2pState(&Link) == ADSP_READY);
+
     Reset();                                                            // without the handshake
+    Smp2pForget(&Link);                                                 // nothing there: nothing happens
     assert(Smp2pStart(&Link, &mSmem));
     At = AddTheirs(1, 0);
     SmemWrite32(&mSmem, At + 16, 1);

@@ -56,7 +56,8 @@ bool Smp2pStart(SMP2P *Link, const SMEM *Smem)
     return true;
 }
 
-uint32_t Smp2pState(const SMP2P *Link)
+// Offset of the word with the ADSP's state bits; 0 if there is none.
+static uint32_t StateWord(const SMP2P *Link)
 {
     uint32_t Item = Theirs(Link);
     uint32_t Count;
@@ -71,10 +72,26 @@ uint32_t Smp2pState(const SMP2P *Link)
 
         SmemRead(&Link->Smem, Item + AT_ENTRIES + I * ENTRY_SIZE, Name, NAME_SIZE);
         if (strcmp(Name, "slave-kernel") == 0) {
-            return SmemRead32(&Link->Smem, Item + AT_ENTRIES + I * ENTRY_SIZE + NAME_SIZE);
+            return Item + AT_ENTRIES + I * ENTRY_SIZE + NAME_SIZE;
         }
     }
     return 0;
+}
+
+uint32_t Smp2pState(const SMP2P *Link)
+{
+    uint32_t Word = StateWord(Link);
+
+    return Word != 0 ? SmemRead32(&Link->Smem, Word) : 0;
+}
+
+void Smp2pForget(const SMP2P *Link)
+{
+    uint32_t Word = StateWord(Link);
+
+    if (Word != 0) {
+        SmemWrite32(&Link->Smem, Word, 0);
+    }
 }
 
 bool Smp2pPoll(SMP2P *Link)

@@ -46,6 +46,9 @@
 #define APR_BASIC_ANSWER      0x000110E8U
 #define APR_POSTED            0x80000000U      // token flag of commands whose answer goes to the listener
 #define ANSWER_TIMEOUT_MS     1000U
+#define SERVICE_START_MS      3000U
+#define SERVICE_CORE          3U
+#define CORE_GET_STATE        0x0001290CU
 
 static volatile UCHAR *mSmemBase;
 static volatile UCHAR *mSmemLock;
@@ -335,7 +338,9 @@ void AdspStop(void)
         LogF("ADSP: state 0x%x before the shutdown", Smp2pState(&mSmp2p));
     }
     if (mClaimed) {
-        (void)PasShutdown();
+        if (PasShutdown()) {
+            Smp2pForget(&mSmp2p);
+        }
         (void)PowerTellAop(false);
     }
     if (mRailsOn) {
@@ -430,4 +435,21 @@ bool AdspPoll(void)
 {
     GlinkPoll(&mGlink);
     return !mGlink.Broken;
+}
+
+bool AdspWaitForServices(void)
+{
+    static APR_REPLY Reply;
+    APR_MESSAGE      Message = { SERVICE_CORE, 0, CORE_GET_STATE, 0, { 0 } };
+    ULONG64          End = NowMs() + SERVICE_START_MS;
+
+    do {
+        if (AdspCommand(&Message, ANSWER_TIMEOUT_MS, &Reply) && Reply.Opcode == CORE_GET_STATE + 1 &&
+            Reply.Length >= 4 && Reply.Words[0] != 0) {
+            return true;
+        }
+        SleepMs(20);
+    } while (NowMs() < End);
+    LogF("ADSP: the services did not start");
+    return false;
 }

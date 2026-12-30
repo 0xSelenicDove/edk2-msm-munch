@@ -5,7 +5,6 @@
 #include "platform.h"
 #include "aprmessage.h"
 
-#define APR_SERVICE_CORE  3U
 #define APR_REPLY_WORDS   64U
 
 typedef struct {
@@ -17,6 +16,8 @@ typedef struct {
 // Folder: NT path that holds adsp.mdt and adsp.bNN.  Call AdspStop afterwards, also after a failure.
 bool AdspStart(PCWSTR Folder);
 void AdspStop(void);
+// After AdspStart: the services need a moment.
+bool AdspWaitForServices(void);
 
 // Send a command and wait for its answer.
 bool AdspCommand(const APR_MESSAGE *Message, ULONG TimeoutMs, APR_REPLY *Reply);

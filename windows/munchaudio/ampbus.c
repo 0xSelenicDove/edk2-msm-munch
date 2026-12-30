@@ -119,7 +119,6 @@ bool AmpBusWrite(void *Context, uint8_t Register, uint16_t Value)
 {
     UCHAR Address = *(const UCHAR *)Context;
 
-    LogF("amp 0x%02x register 0x%02x = 0x%04x", Address, Register, Value);
     return Worked(Address, Register, AmpWrite(&mPins, Address, Register, Value));
 }
 

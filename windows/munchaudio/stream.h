@@ -4,6 +4,9 @@
 
 #include "platform.h"
 
+#define STREAM_BLOCKS        8U
+#define STREAM_BLOCK_FRAMES  480U               // 10 ms
+
 // Writes Count frames from Position on and returns how many are valid; 0 ends the stream.
 typedef uint32_t STREAM_FILL(int16_t *Samples, uint32_t Count, uint32_t Position);
 // Asked a few times per second; false stops the stream.
@@ -13,5 +16,5 @@ typedef bool STREAM_CHECK(void);
 bool StreamStart(void);
 bool StreamPlay(STREAM_FILL *Fill, STREAM_CHECK *Check);
 void StreamStop(void);
-// The audio processor may use the memory until it is off, so only after AdspStop.
+// The memory stays after StreamStop.  The audio processor may use it until it is off, so only after AdspStop.
 void StreamFree(void);

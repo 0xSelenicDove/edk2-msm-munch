@@ -7,6 +7,7 @@ on:
     paths:
       - "windows/munchaudio/**"
       - "windows/munchuart/filelog.*"
+      - "windows/munchsetup/**"
       - ".github/workflows/build-munchaudio.yml"
 
 # build-munchadsp.yml tests the parts without hardware.
@@ -31,12 +32,13 @@ jobs:
         working-directory: windows/munchaudio
         shell: powershell
         run: |
-          $errors = $null
-          $path = Join-Path $PWD munchaudio-setup.ps1
-          $tree = [Management.Automation.Language.Parser]::ParseFile($path, [ref]$null, [ref]$errors)
-          if ($errors) { $errors | Out-String | Write-Host; throw "syntax errors" }
-          $source = $tree.FindAll({ $args[0] -is [Management.Automation.Language.StringConstantExpressionAst] -and $args[0].StringConstantType -eq 'SingleQuotedHereString' }, $true)
-          Add-Type -TypeDefinition $source[0].Value
+          foreach ($path in "$PWD\munchaudio-setup.ps1", "$PWD\..\munchsetup\root-driver.ps1") {
+            $errors = $null
+            [Management.Automation.Language.Parser]::ParseFile($path, [ref]$null, [ref]$errors) | Out-Null
+            if ($errors) { $errors | Out-String | Write-Host; throw "syntax errors in $path" }
+          }
+          . ..\munchsetup\root-driver.ps1
+          Add-Type -TypeDefinition $rootDriverSource
 
       - name: Build munchaudio.sys (ARM64)
         working-directory: windows/munchaudio
@@ -51,7 +53,7 @@ jobs:
         run: |
           $name = "munchaudio"
           New-Item -ItemType Directory -Force -Path out | Out-Null
-          Copy-Item "ARM64\$name\$name.sys", "ARM64\$name\$name.inf", "$name-setup.ps1" out\
+          Copy-Item "ARM64\$name\$name.sys", "ARM64\$name\$name.inf", "$name-setup.ps1", "..\munchsetup\root-driver.ps1" out\
           $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=$name test" -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddYears(10)
           Export-Certificate -Cert $cert -FilePath "out\$name-test.cer" | Out-Null
           Set-AuthenticodeSignature -FilePath "out\$name.sys" -Certificate $cert -HashAlgorithm SHA256 | Out-Null

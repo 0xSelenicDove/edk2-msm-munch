@@ -1,0 +1,62 @@
+;
+; munchbuttons.inf - volume keys of Xiaomi munch (POCO F4)
+;
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = System
+ClassGuid   = {4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider    = %ManufacturerName%
+CatalogFile = munchbuttons.cat
+DriverVer   = 12/30/2026,1.0.0.0
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+munchbuttons.sys = 1,,
+
+[Manufacturer]
+%ManufacturerName% = Standard,NTarm64.10.0...16299
+
+[Standard.NTarm64.10.0...16299]
+%DeviceDesc% = MunchButtons_Device, Root\MunchButtons
+
+[MunchButtons_Device.NT]
+CopyFiles = MunchButtons_Files
+
+[MunchButtons_Files]
+munchbuttons.sys
+
+[MunchButtons_Device.NT.HW]
+AddReg = MunchButtons_AddReg
+
+[MunchButtons_AddReg]
+; The Virtual HID Framework attaches as a lower filter; without it VhfCreate fails (0xC00000BB).
+HKR,,"LowerFilters",0x00010000,"vhf"
+
+[MunchButtons_Device.NT.Services]
+AddService = munchbuttons, 0x00000002, MunchButtons_Service
+
+[MunchButtons_Service]
+DisplayName   = %ServiceDesc%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %13%\munchbuttons.sys
+
+[MunchButtons_Device.NT.Wdf]
+KmdfService = munchbuttons, MunchButtons_Wdf
+
+[MunchButtons_Wdf]
+KmdfLibraryVersion = 1.15
+
+[Strings]
+ManufacturerName = "munch"
+DiskName         = "munchbuttons install disk"
+DeviceDesc       = "munch volume keys"
+ServiceDesc      = "munchbuttons volume keys"

@@ -28,6 +28,7 @@
 #define GENI_TX_FIFO_STATUS   0x800U
 #define GENI_RX_FIFO_STATUS   0x804U
 #define GENI_SE_GSI_EVENT_EN  0xE18U
+#define GENI_SE_IRQ_EN        0xE1CU
 #define DMA_GENERAL_CFG       0xE30U
 #define GENI_HW_PARAM_0       0xE24U
 
@@ -59,6 +60,7 @@
 #define TIMEOUT_BASE_US       100000U
 #define TIMEOUT_BYTE_US       500U          // a byte takes 90 us; the chip may stretch the clock
 #define ABORT_WAIT_US         2000U
+#define STALE_WORDS_MAX       64U           // more than the FIFO holds
 #define WRITE_TRIES           5U
 #define WRITE_RETRY_US        5000U
 
@@ -104,9 +106,10 @@ I2C_RESULT I2cInit(I2C_BUS *Bus, const I2C_OPS *Ops, uint8_t Address)
         Bus->TxDepth = TX_DEPTH_FALLBACK;
     }
 
-    // Everything is polled: no interrupts, no DMA.
+    // No DMA.  Everything is polled; the interrupt enables match the sequence proven by the firmware.
     Wr(Bus, GENI_SE_GSI_EVENT_EN, 0);
-    Wr(Bus, GENI_M_IRQ_EN, 0);
+    Wr(Bus, GENI_SE_IRQ_EN, Rd(Bus, GENI_SE_IRQ_EN) | 0xFU);
+    Wr(Bus, GENI_M_IRQ_EN, Rd(Bus, GENI_M_IRQ_EN) | 0x7FU);
     Wr(Bus, GENI_CGC_CTRL, Rd(Bus, GENI_CGC_CTRL) | 0x7FU);
     Wr(Bus, DMA_GENERAL_CFG, Rd(Bus, DMA_GENERAL_CFG) | 0xFU);
     Wr(Bus, GENI_OUTPUT_CTRL, 0x7FU);
@@ -155,6 +158,16 @@ static size_t DrainFifo(const I2C_BUS *Bus, uint8_t *Data, size_t Length, size_t
     return Got;
 }
 
+/* Drop what a failed command left behind, or the next read would take it for its answer. */
+static void DiscardFifo(const I2C_BUS *Bus)
+{
+    unsigned Word;
+
+    for (Word = 0; (Word < STALE_WORDS_MAX) && ((Rd(Bus, GENI_RX_FIFO_STATUS) & RX_FIFO_WORDS_MASK) != 0); Word++) {
+        (void)Rd(Bus, GENI_RX_FIFO);
+    }
+}
+
 /* Run one command.  Exactly one of Out (write) and In (read) is given. */
 static I2C_RESULT Transfer(I2C_BUS *Bus, const uint8_t *Out, uint8_t *In, size_t Length)
 {
@@ -167,6 +180,7 @@ static I2C_RESULT Transfer(I2C_BUS *Bus, const uint8_t *Out, uint8_t *In, size_t
         return I2C_BAD_LENGTH;
     }
 
+    DiscardFifo(Bus);
     Wr(Bus, GENI_M_IRQ_CLEAR, IRQ_ALL);
     Wr(Bus, (Out != NULL) ? I2C_TX_TRANS_LEN : I2C_RX_TRANS_LEN, (uint32_t)Length);
     Wr(Bus, GENI_M_CMD0, ((Out != NULL) ? CMD_WRITE : CMD_READ) | ((uint32_t)Bus->Address << ADDRESS_SHIFT));

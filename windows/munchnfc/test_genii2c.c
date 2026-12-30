@@ -136,6 +136,7 @@ static void TestInitUsesTheValuesProvenOnThePhone(void)
     CHECK(mSim.Regs[0x278 / 4] == 0x00A02C1A && mSim.Regs[0x048 / 4] == 0x71);
     CHECK(mSim.Regs[0x260 / 4] == 0x7F8FE && mSim.Regs[0x264 / 4] == 0xFFEFE);
     CHECK((mSim.Regs[0x258 / 4] & 1U) == 0);
+    CHECK((mSim.Regs[0x614 / 4] & 0x7FU) == 0x7F && (mSim.Regs[0xE1C / 4] & 0xFU) == 0xF);
 }
 
 static void TestInitRefusesAnUnusableEngine(void)
@@ -263,8 +264,38 @@ static void TestStuckEngineEndsInATimeout(void)
     CHECK(NciWritePacket(&mBus, Reset, sizeof(Reset)) == I2C_OK);
 }
 
+static void TestLeftoverDataIsNotMistakenForAnAnswer(void)
+{
+    static const uint8_t Response[] = { 0x40, 0x00, 0x01, 0x00 };
+    uint8_t Packet[NCI_MAX_PACKET];
+    size_t  Length;
+
+    (void)Start();
+    mSim.Rx[0] = 0xDEADBEEF;
+    mSim.Rx[1] = 0x12345678;
+    mSim.RxCount = 2;
+    memcpy(mSim.Answer, Response, sizeof(Response));
+    mSim.AnswerLength = sizeof(Response);
+    CHECK(NciReadPacket(&mBus, Packet, &Length) == I2C_OK);
+    CHECK(Length == sizeof(Response) && memcmp(Packet, Response, sizeof(Response)) == 0);
+}
+
+static void TestBusErrorIsReported(void)
+{
+    static const uint8_t Reset[] = { 0x20, 0x00, 0x01, 0x00 };
+
+    // The engine refuses a second command while one is active.
+    (void)Start();
+    mSim.Active = 1;
+    mSim.Hang = 1;
+    CHECK(NciWritePacket(&mBus, Reset, sizeof(Reset)) == I2C_BUS_ERROR);
+    CHECK((mBus.LastIrq & 2U) != 0 && mBus.LastStatus == 1);
+}
+
 int main(void)
 {
+    TestLeftoverDataIsNotMistakenForAnAnswer();
+    TestBusErrorIsReported();
     TestInitUsesTheValuesProvenOnThePhone();
     TestInitRefusesAnUnusableEngine();
     TestInitStopsALeftoverCommand();

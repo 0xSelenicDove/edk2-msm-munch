@@ -19,6 +19,7 @@ static constexpr LONGLONG  kSlowPollUs = 10000;
 static constexpr ULONGLONG kFastPollForMs = 200;
 static constexpr DWORD     kReadErrorDelayMs = 20;
 static constexpr ULONG     kMaxLoggedReadErrors = 20;
+static constexpr ULONG     kMaxStalePackets = 4;
 
 struct DEVICE_CONTEXT {
     NFC_HARDWARE Hardware;
@@ -99,6 +100,7 @@ static DWORD WINAPI ReceiveThread(_In_ LPVOID Parameter)
         Due.QuadPart = -10 * ((GetTickCount64() < FastUntil) ? kFastPollUs : kSlowPollUs);
         if (!SetWaitableTimer(Context->Timer, &Due, 0, nullptr, nullptr, FALSE)) {
             LogF("SetWaitableTimer failed: %lu", GetLastError());
+            WdfDeviceSetFailed(Context->Hardware.Device, WdfDeviceFailedAttemptRestart);
             break;
         }
         const DWORD Wait = WaitForMultipleObjects(ARRAYSIZE(Events), Events, FALSE, INFINITE);
@@ -106,10 +108,23 @@ static DWORD WINAPI ReceiveThread(_In_ LPVOID Parameter)
             FastUntil = GetTickCount64() + kFastPollForMs;
         } else if (Wait == WAIT_FAILED) {
             LogF("waiting failed: %lu", GetLastError());
+            WdfDeviceSetFailed(Context->Hardware.Device, WdfDeviceFailedAttemptRestart);
             break;
         }
     }
     return 0;
+}
+
+/* Anything the chip says before NfcCx has asked would be taken for the answer to its first command. */
+static void DiscardEarlyPackets(_Inout_ DEVICE_CONTEXT *Context)
+{
+    for (ULONG Count = 0; (Count < kMaxStalePackets) && HardwareHasPacket(&Context->Hardware); Count++) {
+        size_t           Length = 0;
+        const I2C_RESULT Result = NciReadPacket(&Context->Hardware.Bus, Context->Packet, &Length);
+
+        LogF("early packet dropped: %s", I2cResultText(Result));
+        LogPacket("rx", Context->Packet, Length);
+    }
 }
 
 static NTSTATUS StartReceiving(_Inout_ DEVICE_CONTEXT *Context)
@@ -184,6 +199,7 @@ static NTSTATUS OnD0Entry(_In_ WDFDEVICE Device, _In_ WDF_POWER_DEVICE_STATE)
 
     LogF("power on: %s, irq pin %d", I2cResultText(Result), HardwareHasPacket(&Context->Hardware) ? 1 : 0);
     if (NT_SUCCESS(Status)) {
+        DiscardEarlyPackets(Context);
         Status = StartReceiving(Context);
     }
     if (NT_SUCCESS(Status)) {
@@ -257,7 +273,10 @@ static NTSTATUS CreateDeviceObjects(_In_ WDFDEVICE Device)
     return WdfMemoryCreatePreallocated(&Attributes, Context->Packet, sizeof(Context->Packet), &Context->Received);
 }
 
-/* Look for ordinary tags only: no phone-to-phone mode, and the phone never acts as a card. */
+/*
+ * Look for ordinary tags.  The phone does not call other phones and never acts as a card.  NfcCx has no
+ * way to stop it answering other phones: a target mode of 0 means all of them, so give the narrowest one.
+ */
 static NTSTATUS SetDiscovery(_In_ WDFDEVICE Device)
 {
     NFC_CX_RF_DISCOVERY_CONFIG Config;
@@ -265,7 +284,7 @@ static NTSTATUS SetDiscovery(_In_ WDFDEVICE Device)
     NFC_CX_RF_DISCOVERY_CONFIG_INIT(&Config);
     Config.PollConfig = NFC_CX_POLL_DEFAULT | NFC_CX_POLL_NFC_15693;
     Config.NfcIPMode = 0;
-    Config.NfcIPTgtMode = 0;
+    Config.NfcIPTgtMode = NFC_CX_NFCIP_TGT_NFC_ACTIVE_A;
     Config.NfcCEMode = 0;
     return NfcCxSetRfDiscoveryConfig(Device, &Config);
 }

@@ -8,6 +8,10 @@ static constexpr LONGLONG kMaxLogBytes = 1024 * 1024;
 static constexpr size_t kMaxLine = 512;
 static constexpr size_t kMaxPacketBytes = 64;
 static constexpr unsigned kDataPacketTypeMask = 0xE0;
+static constexpr unsigned char kRfNotification = 0x61;
+static constexpr unsigned char kRfDiscover = 0x03;
+static constexpr unsigned char kRfActivated = 0x05;
+static constexpr size_t kTagKindBytes = 7;      // header, then IDs, protocol and technology
 
 static HANDLE gFile = INVALID_HANDLE_VALUE;
 static volatile LONGLONG gBytes;
@@ -79,14 +83,18 @@ void LogF(_In_z_ _Printf_format_string_ const char *Format, ...)
 void LogPacket(_In_z_ const char *Direction, _In_reads_bytes_(Length) const unsigned char *Packet, size_t Length)
 {
     char   Hex[kMaxPacketBytes * 3 + 1] = "";
+    size_t Limit = kMaxPacketBytes;
     size_t Index;
 
     if ((Length > 0) && ((Packet[0] & kDataPacketTypeMask) == 0)) {
         LogF("%s data, %Iu bytes", Direction, Length);
         return;
     }
-    for (Index = 0; (Index < Length) && (Index < kMaxPacketBytes); Index++) {
+    if ((Length > 1) && (Packet[0] == kRfNotification) && ((Packet[1] == kRfDiscover) || (Packet[1] == kRfActivated))) {
+        Limit = kTagKindBytes;
+    }
+    for (Index = 0; (Index < Length) && (Index < Limit); Index++) {
         (void)StringCchPrintfA(&Hex[Index * 3], ARRAYSIZE(Hex) - Index * 3, "%02X ", Packet[Index]);
     }
-    LogF("%s %s%s", Direction, Hex, (Length > kMaxPacketBytes) ? "..." : "");
+    LogF("%s %s%s", Direction, Hex, (Length > Limit) ? "..." : "");
 }

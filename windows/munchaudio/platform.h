@@ -3,8 +3,7 @@
 #pragma once
 
 #include <ntddk.h>
-#include <stdbool.h>
-#include <stdint.h>
+#include "types.h"
 
 #define MUNCH_AUDIO_TAG  'AhcM'
 

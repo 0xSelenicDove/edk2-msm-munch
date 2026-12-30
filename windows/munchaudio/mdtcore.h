@@ -2,8 +2,7 @@
 /* mdtcore - read the header file (.mdt) of a Qualcomm firmware image: which .bNN file goes where. */
 #pragma once
 
-#include <stdbool.h>
-#include <stdint.h>
+#include "types.h"
 
 #define MDT_MAX_SEGMENTS  32U
 

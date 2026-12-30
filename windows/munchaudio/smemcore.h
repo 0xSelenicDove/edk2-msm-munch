@@ -8,8 +8,7 @@
  */
 #pragma once
 
-#include <stdbool.h>
-#include <stdint.h>
+#include "types.h"
 
 #define SMEM_HOST_APPS    0U
 #define SMEM_HOST_ADSP    2U

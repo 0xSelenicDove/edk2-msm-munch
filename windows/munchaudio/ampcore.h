@@ -2,8 +2,7 @@
 /* ampcore - read a register of the speaker amps (TFA9874) over I2C made from two plain pins.  Reads only. */
 #pragma once
 
-#include <stdbool.h>
-#include <stdint.h>
+#include "types.h"
 
 #define AMP_TOP        0x34U
 #define AMP_BOTTOM     0x35U

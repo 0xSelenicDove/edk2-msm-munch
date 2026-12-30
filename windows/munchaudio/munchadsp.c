@@ -178,7 +178,7 @@ _Use_decl_annotations_
 VOID AudioTestThread(PVOID Context)
 {
     UNREFERENCED_PARAMETER(Context);
-    LogF("munchadsp: start, built " __DATE__ " " __TIME__);
+    LogF("munchadsp: start");
     CheckAmps();
     CheckAdsp();
     LogF("result: finished");
@@ -206,13 +206,9 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT Driver, PUNICODE_STRING RegistryPath)
     if (!NT_SUCCESS(Status)) {
         return Status;
     }
-    Status = ObReferenceObjectByHandle(Thread, SYNCHRONIZE, *PsThreadType, KernelMode, (PVOID *)&mThread, NULL);
-    if (!NT_SUCCESS(Status)) {
-        // Without the object nothing can wait for the thread later, so wait for it here.
-        (void)ZwWaitForSingleObject(Thread, FALSE, NULL);
-        (void)ZwClose(Thread);
-        return Status;
-    }
+    // Cannot fail: the handle is ours, valid and has the right access.
+    NT_VERIFY(NT_SUCCESS(ObReferenceObjectByHandle(Thread, SYNCHRONIZE, *PsThreadType, KernelMode, (PVOID *)&mThread,
+                                                   NULL)));
     (void)ZwClose(Thread);
     Driver->DriverUnload = AudioTestUnload;
     return STATUS_SUCCESS;

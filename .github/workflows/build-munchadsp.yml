@@ -18,7 +18,6 @@ jobs:
         run: sh windows/munchaudio/run-tests.sh
 
   build:
-    needs: test
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4

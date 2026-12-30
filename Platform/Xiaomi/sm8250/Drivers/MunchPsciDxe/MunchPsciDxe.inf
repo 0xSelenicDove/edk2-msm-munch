@@ -1,0 +1,33 @@
+[Defines]
+  INF_VERSION                    = 0x0001001B
+  BASE_NAME                      = MunchPsciDxe
+  FILE_GUID                      = 5D0B7C3E-93A1-4E1F-8B62-2F6E41C7A95D
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = MunchPsciDxeEntryPoint
+
+[Sources]
+  MunchPsciDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  ArmPkg/ArmPkg.dec
+
+[LibraryClasses]
+  ArmHvcLib
+  ArmLib
+  ArmSmcLib
+  BaseLib
+  PrintLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+
+[Protocols]
+  gEfiCpuArchProtocolGuid
+  gEfiSimpleFileSystemProtocolGuid
+
+[Guids]
+  gEfiEventReadyToBootGuid
+
+[Depex]
+  gEfiCpuArchProtocolGuid

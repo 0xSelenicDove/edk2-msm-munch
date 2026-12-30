@@ -40,6 +40,9 @@ INF Platform/Xiaomi/sm8250/Drivers/MunchPcieDxe/MunchPcieDxe.inf
 // NFC chip-alive test (NCI over I2C; experiment, see MunchNfcDxe.c).
 INF Platform/Xiaomi/sm8250/Drivers/MunchNfcDxe/MunchNfcDxe.inf
 
+// PSCI over HVC test (experiment, not for a release, see MunchPsciDxe.c).
+INF Platform/Xiaomi/sm8250/Drivers/MunchPsciDxe/MunchPsciDxe.inf
+
 // Bluetooth chip-alive test (QCA6390 HCI over the SE6 UART; experiment, see MunchBtDxe.c).
 INF Platform/Xiaomi/sm8250/Drivers/MunchBtDxe/MunchBtDxe.inf
 

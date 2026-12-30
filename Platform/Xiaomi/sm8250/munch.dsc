@@ -42,5 +42,6 @@
   Platform/Xiaomi/sm8250/Drivers/MunchTouchDxe/MunchTouchDxe.inf
   Platform/Xiaomi/sm8250/Drivers/MunchPcieDxe/MunchPcieDxe.inf
   Platform/Xiaomi/sm8250/Drivers/MunchNfcDxe/MunchNfcDxe.inf
+  Platform/Xiaomi/sm8250/Drivers/MunchPsciDxe/MunchPsciDxe.inf
   Platform/Xiaomi/sm8250/Drivers/MunchBtDxe/MunchBtDxe.inf
   Platform/Xiaomi/sm8250/Drivers/MunchClockDxe/MunchClockDxe.inf

@@ -1,0 +1,61 @@
+;
+; munchnfc.inf - NFC controller (NXP SN100) on Xiaomi munch (POCO F4)
+;
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = Proximity
+ClassGuid   = {5630831C-06C9-4856-B327-F5D32586E060}
+Provider    = %ManufacturerName%
+CatalogFile = munchnfc.cat
+DriverVer   = 12/29/2026,1.0.0.0
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+munchnfc.dll = 1,,
+
+[Manufacturer]
+%ManufacturerName% = Standard,NTarm64.10.0...17134
+
+[Standard.NTarm64.10.0...17134]
+%DeviceDesc% = MunchNfc_Device, ACPI\MNFC0001
+
+[MunchNfc_Device.NT]
+Include   = WUDFRD.inf
+Needs     = WUDFRD.NT
+CopyFiles = MunchNfc_Files
+
+[MunchNfc_Files]
+munchnfc.dll
+
+[MunchNfc_Device.NT.HW]
+Include = WUDFRD.inf
+Needs   = WUDFRD.NT.HW
+
+[MunchNfc_Device.NT.Services]
+Include = WUDFRD.inf
+Needs   = WUDFRD.NT.Services
+
+[MunchNfc_Device.NT.Wdf]
+UmdfService              = munchnfc, MunchNfc_Wdf
+UmdfServiceOrder         = munchnfc
+; The driver maps the serial engine and the pins itself.
+UmdfDirectHardwareAccess = AllowDirectHardwareAccess
+UmdfRegisterAccessMode   = RegisterAccessUsingUserModeMapping
+UmdfHostProcessSharing   = ProcessSharingDisabled
+
+[MunchNfc_Wdf]
+UmdfLibraryVersion = 2.15.0
+ServiceBinary      = %13%\munchnfc.dll
+UmdfExtensions     = NfcCx0102
+
+[Strings]
+ManufacturerName = "munch"
+DiskName         = "munchnfc install disk"
+DeviceDesc       = "NFC controller (NXP SN100)"

@@ -14,6 +14,12 @@ DSDT 把 `USB0` 声明为标准 ACPI xHCI 控制器（`PNP0D10`）。高通的 `
 
 目前仍使用占位 PEP。来自另一款高通产品的闭源 `PmicDxe` 在 munch 上会触发断言，导致手机反复重启。按键由 `MunchButtonsDxe` 直接读取。排查过程见 [USB 和触摸屏调查笔记](touch-usb-investigation.zh-CN.md)（[英文原文](touch-usb-investigation.md)）。
 
+## USB-C 供电与充电
+
+`MunchOtgDxe` 启用 PM8150B 的 OTG 升压。在 Windows 中，`battery.asl` 会在插入 USB 设备时开启升压，在插入充电器或接口空置时关闭升压。扩展坞先接手机、后接电源时不会给手机充电。请先给扩展坞接电源，再连接手机，或在接通电源后重新连接。
+
+Windows 通过标准 ACPI 电池和充电器接口读取 I2C 电量计。读数可能比 Android 平滑后的电量低几个百分点。充电图标随充电器中断更新。67 W 快充需要小米的电荷泵软件。
+
 <a id="touchscreen-munchfts"></a>
 ## 触摸屏（`munchfts`）
 

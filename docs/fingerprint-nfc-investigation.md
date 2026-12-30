@@ -2,7 +2,7 @@
 
 **English** | [简体中文](fingerprint-nfc-investigation.zh-CN.md)
 
-Notes from the 2026-12-28 source review, updated with the phone test of 2026-12-29. The NFC chip answers from the firmware. The Windows driver is not written yet.
+Notes from the 2026-12-28 source review, updated with the phone test of 2026-12-29. The NFC chip answers from the firmware. A Windows driver, `munchnfc`, is written and builds, but it has not run on the phone yet.
 
 ## NFC
 
@@ -20,7 +20,7 @@ Munch includes [`xiaomi-sm8250-common.dtsi`](https://github.com/LineageOS/androi
 | Firmware download | GPIO 110 (keep low) |
 | Clock request | GPIO 7 |
 
-The device tree lists an NXP controller that speaks NCI (`qcom,nq-nci`). The Android driver reads the exact model at startup. These notes have no model number yet.
+The device tree lists an NXP controller that speaks NCI (`qcom,nq-nci`). Android on the test phone reports chip ID `0xa4`, an NXP SN100.
 
 The Android kernel drives the bus directly, so tag reading should work without a secure-world component. LineageOS lists NFC for all three munch variants, including the Indian model.
 
@@ -30,8 +30,17 @@ The touchscreen uses serial engine 4 on the same QUP wrapper. The clock setup an
 
 ### Plan
 1. The firmware probe (`MunchNfcDxe`) enables the serial engine 1 clock, configures the pins, and pulses VEN. It sends NCI `CORE_RESET` (`20 00 01 00`, keep configuration) and `CORE_INIT`, and logs replies to `\munch-nfc.log` on the ESP. **Done, the chip answers (2026-12-29).** It speaks NCI 2.0 and accepts both commands with status 0. Its reset notification is `60 00 0A 02 00 20 04 05 01 A4 01 10 60` (manufacturer 4, NXP; firmware 01.10.60). Leave the engine's hardware rate switching (DFS) on: a first version that turned it off without forcing the clock on got stuck in its first I2C command. Reading a tag has not been tried yet.
-2. Add an ACPI device node for the serial engine's registers and the GPIO pages.
-3. Write a UMDF 2 client for NfcCx. This port has no Windows I2C or GPIO driver, so the client would need direct hardware access to map the registers or a small kernel helper. Start by polling the interrupt pin, as `munchfts` does.
+2. An ACPI device (`MNFC0001`, `nfc.asl`) gives Windows the serial engine's registers and the enable, download and interrupt pins. It stays hidden if the firmware left the engine's clocks off, because touching the engine then would hang the phone. **Written, not tested on the phone.**
+3. `munchnfc` (`windows/munchnfc`) is a UMDF 2 client for NfcCx. This port has no Windows I2C or GPIO driver, so it maps the registers itself and polls the interrupt pin. No kernel helper is needed. **Written and built in CI, not tested on the phone.**
+4. Install both on the phone and read a simple tag.
+
+### The Windows driver
+
+- `genii2c.c` holds the I2C and packet code and has no Windows dependencies. `test_genii2c.c` runs it against a simulated engine and chip.
+- The driver sends no vendor commands. The chip keeps the radio settings that Android stored in it. NfcCx itself may still write standard NCI settings, and the driver asks it to skip those that already have the right value.
+- It looks for ordinary tags. Card emulation and the secure element are off. NfcCx cannot turn off answering other phones completely, so the driver allows only the narrowest mode (active, NFC-A).
+- The log is `C:\Windows\Temp\munchnfc.log`, or the LocalService account's temp folder if that one is not writable. It stops at 1 MB. It leaves out the contents and serial numbers of tags.
+- The `Build munchnfc` workflow makes a test-signed package. It needs firmware with the `MNFC0001` device, Windows test signing, and `munchnfc-test.cer` in the machine's Trusted Root and Trusted Publishers stores. Then run `pnputil /add-driver munchnfc.inf /install`.
 
 ### Unknown
 - Whether the chip gets its reference clock for the radio without Android. It has power and answers commands, but reading a tag has not been tried.

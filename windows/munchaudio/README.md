@@ -2,7 +2,8 @@
 
 This folder holds two drivers for the two built-in speakers. Use one at a time:
 
-- `munchaudio`: the Windows sound device, with volume and mute. **Built, not tried on the phone yet.**
+- `munchaudio`: the Windows sound device, with volume and mute. Works on the phone (2026-12-30).
+  Sound after hibernation is not tested yet.
 - `munchadsp`: a test that runs once and plays a two-second quiet tune. All seven notes were heard on 2026-12-30.
 
 Both start the audio processor (ADSP) with the phone's own firmware and set up the two speaker amps (TFA9874, I2C 0x34

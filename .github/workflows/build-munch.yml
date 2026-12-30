@@ -5,17 +5,23 @@ on:
     branches:
       - master
       - main
-    # Only firmware changes make a pre-release. Skipped: docs, repository
-    # settings, and Windows drivers and scripts, which are not in the image.
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
-      - 'LICENSE'
-      - '.gitignore'
-      - '.github/**'
-      - 'windows/**'
-      - 'tools/windows/**'
-      - 'tools/release-notes.sh'
+    # Only changes to the firmware or to the drivers in the release make a
+    # pre-release. Skipped: docs, repository settings, release scripts, and the
+    # other Windows tools. The last matching line wins.
+    paths:
+      - '**'
+      - '!windows/**'
+      - 'windows/munchfts/**'
+      - 'windows/munchuart/**'
+      - 'windows/munchnfc/**'
+      - '!**.md'
+      - '!docs/**'
+      - '!LICENSE'
+      - '!.gitignore'
+      - '!.github/**'
+      - '!tools/windows/**'
+      - '!tools/release-notes.sh'
+      - '!tools/*package-drivers.sh'
   pull_request:
     branches:
       - master
@@ -81,10 +87,46 @@ jobs:
           path: artifacts/*
           if-no-files-found: error
 
+  munchfts:
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/build-munchfts.yml
+
+  munchuart:
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/build-munchuart.yml
+
+  munchnfc:
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/build-munchnfc.yml
+
+  drivers:
+    name: Package Windows drivers
+    needs: [munchfts, munchuart, munchnfc]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download the driver builds
+        uses: actions/download-artifact@v4
+        with:
+          pattern: munch*-arm64
+          path: builds
+
+      - name: Test the packaging and zip the drivers
+        run: |
+          tools/test-package-drivers.sh
+          tools/package-drivers.sh builds drivers
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: munch-windows-drivers-${{ github.sha }}
+          path: drivers/*.zip
+          if-no-files-found: error
+
   # release-munch.yml turns a tested pre-release into a normal release.
   prerelease:
     name: Publish pre-release
-    needs: build
+    needs: [build, drivers]
     if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-22.04
     permissions:
@@ -102,6 +144,12 @@ jobs:
           name: munch-uefi-build-${{ github.sha }}
           path: artifacts
 
+      - name: Download the Windows drivers
+        uses: actions/download-artifact@v4
+        with:
+          name: munch-windows-drivers-${{ github.sha }}
+          path: artifacts
+
       # Named after the commit, so building the same commit again updates the
       # same pre-release.
       - name: Name and describe the pre-release
@@ -111,7 +159,7 @@ jobs:
           date="$(TZ=UTC git log -1 --date=format-local:%Y%m%d --format=%cd)"
           echo "build=$date-$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
           previous="$(git tag --list 'munch-v*' --sort=-v:refname | head -n 1)"
-          tools/release-notes.sh prerelease HEAD "$previous" > notes.md
+          tools/release-notes.sh prerelease HEAD "$previous" artifacts > notes.md
 
       - name: Create GitHub pre-release
         uses: softprops/action-gh-release@v2

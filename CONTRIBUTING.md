@@ -13,7 +13,8 @@ Thanks for looking. This port only has one tested phone, so reports and small fi
 * **Use the installer ZIP**, never the plain `boot-munch.img` (wrong boot header version).
 
 ## Releases
-* **Pre-release**, `munch-pre-<date>-<commit>` (for example `munch-pre-20261228-39c7b33`): made automatically when firmware code lands on `master`. Changes to docs, `.github/` or the Windows drivers alone do not make one.
+* **Pre-release**, `munch-pre-<date>-<commit>` (for example `munch-pre-20261228-39c7b33`): made automatically when a change to the firmware or to a Windows driver in the release lands on `master`. Changes to docs or `.github/` alone do not make one.
+  * It holds the firmware and every driver we may share: `munchfts` (touch), `munchuart` (Bluetooth serial port) and `munchnfc` (NFC). To add one, see `tools/package-drivers.sh`, `tools/release-notes.sh` and `build-munch.yml`. Qualcomm's drivers must not be included.
 * **Release**, `munch-v<version>` (for example `munch-v1.0.0`): a pre-release that was tested on a phone, published by hand with the same files. woa-installer downloads the newest of these.
   * Run `gh workflow run release-munch.yml -f prerelease=munch-pre-20261228-39c7b33 -f change=fix`, or use *Release Munch UEFI* in the Actions tab. It works out the next version number from `change`:
     * `fix`: bug fixes only, no feature change. Adds 0.0.1 (1.2.3 becomes 1.2.4).

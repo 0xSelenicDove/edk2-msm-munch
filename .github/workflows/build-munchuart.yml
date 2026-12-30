@@ -2,6 +2,8 @@ name: Build munchuart and munchbtprobe (Windows Bluetooth serial port)
 
 on:
   workflow_dispatch:
+  # build-munch.yml puts this driver in every pre-release.
+  workflow_call:
   push:
     branches: [master, feat/munch-bt]
     paths:

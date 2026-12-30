@@ -42,7 +42,7 @@ Android 内核直接驱动这条总线，因此读取标签应该不需要安全
 - 驱动不发送厂商命令，芯片保留 Android 写入的射频设置。NfcCx 本身仍可能写入标准 NCI 设置，驱动会要求它跳过数值已经正确的项目。
 - 查找普通标签。卡模拟和安全元件均已关闭。NfcCx 无法完全关闭对其他手机的应答，因此驱动只允许范围最小的模式（主动模式，NFC-A）。
 - 日志位于 `C:\Windows\Temp\munchnfc.log`；如果该位置不可写，则位于 LocalService 帐户的临时文件夹。日志达到 1 MB 后停止写入。日志不记录标签的内容和序列号。
-- `Build munchnfc` 工作流会生成测试签名的驱动包。使用前需要带有 `MNFC0001` 设备的固件、开启 Windows 测试签名，并将 `munchnfc-test.cer` 导入本机的"受信任的根证书颁发机构"和"受信任的发布者"存储区。然后运行 `pnputil /add-driver munchnfc.inf /install`。
+- `Build munchnfc` 工作流会生成测试签名的驱动包。v1.1.0 之后的预发布版和正式版都附带该驱动包（`munchnfc-arm64.zip`）。使用前需要带有 `MNFC0001` 设备的固件、开启 Windows 测试签名，并将 `munchnfc-test.cer` 导入本机的"受信任的根证书颁发机构"和"受信任的发布者"存储区。然后运行 `pnputil /add-driver munchnfc.inf /install`。
 
 ### 待确认
 

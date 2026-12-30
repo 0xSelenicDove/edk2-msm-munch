@@ -2,6 +2,8 @@ name: Build munchfts (Windows touch driver)
 
 on:
   workflow_dispatch:
+  # build-munch.yml puts this driver in every pre-release.
+  workflow_call:
   push:
     branches: [feat/munch-touch]
     paths:
@@ -40,11 +42,12 @@ jobs:
           $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=munchfts test" -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddYears(10)
           Export-Certificate -Cert $cert -FilePath out\munchfts-test.cer | Out-Null
           Set-AuthenticodeSignature -FilePath out\munchfts.sys -Certificate $cert -HashAlgorithm SHA256 | Out-Null
-          if ($inf2cat) {
-            & $inf2cat.FullName /driver:out /os:10_NI_ARM64,10_GE_ARM64 /uselocaltime
-            if (Test-Path out\munchfts.cat) {
-              Set-AuthenticodeSignature -FilePath out\munchfts.cat -Certificate $cert -HashAlgorithm SHA256 | Out-Null
-            }
+          if (-not $inf2cat) { throw "Inf2Cat not found" }
+          & $inf2cat.FullName /driver:out /os:10_NI_ARM64,10_GE_ARM64 /uselocaltime
+          if (-not (Test-Path out\munchfts.cat)) { throw "no catalog" }
+          Set-AuthenticodeSignature -FilePath out\munchfts.cat -Certificate $cert -HashAlgorithm SHA256 | Out-Null
+          foreach ($file in "out\munchfts.sys", "out\munchfts.cat") {
+            if (-not (Get-AuthenticodeSignature $file).SignerCertificate) { throw "$file is not signed" }
           }
           Get-ChildItem out
 

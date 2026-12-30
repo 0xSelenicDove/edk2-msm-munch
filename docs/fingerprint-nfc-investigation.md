@@ -41,7 +41,7 @@ The touchscreen uses serial engine 4 on the same QUP wrapper. The clock setup an
 - The driver sends no vendor commands. The chip keeps the radio settings that Android stored in it. NfcCx itself may still write standard NCI settings, and the driver asks it to skip those that already have the right value.
 - It looks for ordinary tags. Card emulation and the secure element are off. NfcCx cannot turn off answering other phones completely, so the driver allows only the narrowest mode (active, NFC-A).
 - The log is `C:\Windows\Temp\munchnfc.log`, or the LocalService account's temp folder if that one is not writable. It stops at 1 MB. It leaves out the contents and serial numbers of tags.
-- The `Build munchnfc` workflow makes a test-signed package. It needs firmware with the `MNFC0001` device, Windows test signing, and `munchnfc-test.cer` in the machine's Trusted Root and Trusted Publishers stores. Then run `pnputil /add-driver munchnfc.inf /install`.
+- The `Build munchnfc` workflow makes a test-signed package. Pre-releases and releases after v1.1.0 include it as `munchnfc-arm64.zip`. It needs firmware with the `MNFC0001` device, Windows test signing, and `munchnfc-test.cer` in the machine's Trusted Root and Trusted Publishers stores. Then run `pnputil /add-driver munchnfc.inf /install`.
 
 ### Unknown
 - Ordinary NDEF tags, such as stickers. Only a FIDO2 key has been tried.

@@ -33,7 +33,7 @@ The KMDF driver in `windows/munchfts` reads SE4 directly. It polls the FTS touch
 The *Build munchfts* workflow builds for ARM64 with the WDK from NuGet and test-signs the package. It produces `munchfts.sys`, `munchfts.inf`, `munchfts.cat` and the self-signed `munchfts-test.cer`.
 
 1. Enable test signing with the [BCD configuration](https://github.com/0xSelenicDove/edk2-msm-munch/wiki/Installation#bcd-configuration).
-2. Download [`munchfts-arm64.zip`](https://github.com/0xSelenicDove/edk2-msm-munch/releases/download/munch-v1.1.0/munchfts-arm64.zip) from release v1.1.0 and extract it.
+2. Download [`munchfts-arm64.zip`](https://github.com/0xSelenicDove/edk2-msm-munch/releases/latest/download/munchfts-arm64.zip) from the latest release and extract it.
 3. Import `munchfts-test.cer` into *Trusted Root* and *Trusted Publishers*.
 4. In the extracted folder, run `pnputil /add-driver munchfts.inf /install` from an elevated prompt, then restart. The INF adds `vhf` as a lower filter.
 
@@ -113,7 +113,7 @@ You need firmware v1.1.0 or later, [test signing](https://github.com/0xSelenicDo
    python build_package.py --driver qcbtfmuart8250.sys --patch htbtfw20.tlv --settings htnv20.bin
    ```
 
-4. Copy the new `package` folder to Windows on the phone, for example to `C:\munchbt`. Download [`munchuart-arm64.zip`](https://github.com/0xSelenicDove/edk2-msm-munch/releases/download/munch-v1.1.0/munchuart-arm64.zip) from release v1.1.0 and extract its files to `C:\munchuart`.
+4. Copy the new `package` folder to Windows on the phone, for example to `C:\munchbt`. Download [`munchuart-arm64.zip`](https://github.com/0xSelenicDove/edk2-msm-munch/releases/latest/download/munchuart-arm64.zip) from the latest release and extract its files to `C:\munchuart`.
 5. In an elevated Command Prompt, trust the two test certificates and install the drivers, the serial port first:
 
    ```

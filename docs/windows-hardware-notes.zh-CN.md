@@ -34,7 +34,7 @@ Windows 通过标准 ACPI 电池和充电器接口读取 I2C 电量计。读数�
 *Build munchfts* 工作流用 NuGet 提供的 WDK 构建 ARM64 驱动并做测试签名。产物包括 `munchfts.sys`、`munchfts.inf`、`munchfts.cat` 和自签名证书 `munchfts-test.cer`。
 
 1. 按 [BCD 配置](https://github.com/0xSelenicDove/edk2-msm-munch/wiki/安装指南#bcd-配置)启用测试签名。
-2. 从 v1.1.0 版本下载 [`munchfts-arm64.zip`](https://github.com/0xSelenicDove/edk2-msm-munch/releases/download/munch-v1.1.0/munchfts-arm64.zip) 并解压。
+2. 从最新版本下载 [`munchfts-arm64.zip`](https://github.com/0xSelenicDove/edk2-msm-munch/releases/latest/download/munchfts-arm64.zip) 并解压。
 3. 将 `munchfts-test.cer` 导入「受信任的根证书颁发机构」和「受信任的发布者」。
 4. 在管理员命令提示符中进入解压后的文件夹，运行 `pnputil /add-driver munchfts.inf /install`，然后重启。INF 会把 `vhf` 加为下层筛选驱动。
 
@@ -115,7 +115,7 @@ Windows 启动前，`MunchPcieDxe` 通过 RPMh 给 QCA6390 供电，并初始化
    python build_package.py --driver qcbtfmuart8250.sys --patch htbtfw20.tlv --settings htnv20.bin
    ```
 
-4. 把生成的 `package` 文件夹复制到手机的 Windows 中，例如 `C:\munchbt`。再从 v1.1.0 版本下载 [`munchuart-arm64.zip`](https://github.com/0xSelenicDove/edk2-msm-munch/releases/download/munch-v1.1.0/munchuart-arm64.zip)，把其中的文件解压到 `C:\munchuart`。
+4. 把生成的 `package` 文件夹复制到手机的 Windows 中，例如 `C:\munchbt`。再从最新版本下载 [`munchuart-arm64.zip`](https://github.com/0xSelenicDove/edk2-msm-munch/releases/latest/download/munchuart-arm64.zip)，把其中的文件解压到 `C:\munchuart`。
 5. 在管理员命令提示符中信任两个测试证书并安装驱动，先装串口驱动：
 
    ```

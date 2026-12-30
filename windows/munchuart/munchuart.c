@@ -71,6 +71,7 @@ typedef struct {
 typedef struct {
     WDFDEVICE         Device;
     WDFINTERRUPT      Interrupt;
+    WDFWORKITEM       ReportWork;           // writes the counters to the log
     SERCX2PIORECEIVE  PioReceive;
     SERCX2PIOTRANSMIT PioTransmit;
     GENI_UART         Uart;
@@ -92,6 +93,7 @@ typedef struct {
     BOOLEAN           TransmitNotify;       // SerCx2 waits for SerCx2PioTransmitReady
     BOOLEAN           DrainNotify;          // SerCx2 waits for SerCx2PioTransmitDrainFifoComplete
     UART_COUNTERS     Counters;
+    UART_REPORT       Report;
     UART_RING         Ring;
 } DEVICE_CONTEXT, *PDEVICE_CONTEXT;
 
@@ -115,6 +117,7 @@ EVT_WDF_INTERRUPT_ISR EvtInterruptIsr;
 EVT_WDF_INTERRUPT_DPC EvtInterruptDpc;
 EVT_WDF_INTERRUPT_ENABLE EvtInterruptEnable;
 EVT_WDF_INTERRUPT_DISABLE EvtInterruptDisable;
+EVT_WDF_WORKITEM EvtReportWork;
 
 EVT_SERCX2_FILEOPEN EvtFileOpen;
 EVT_SERCX2_FILECLOSE EvtFileClose;
@@ -287,6 +290,7 @@ VOID EvtInterruptDpc(WDFINTERRUPT Interrupt, WDFOBJECT AssociatedObject)
     BOOLEAN         ReceiveReady;
     BOOLEAN         TransmitReady;
     BOOLEAN         Drained;
+    BOOLEAN         Report;
     ULONG           Events;
 
     UNREFERENCED_PARAMETER(AssociatedObject);
@@ -306,6 +310,7 @@ VOID EvtInterruptDpc(WDFINTERRUPT Interrupt, WDFOBJECT AssociatedObject)
     }
     Events = C->PendingEvents & C->WaitMask;
     C->PendingEvents = 0;
+    Report = UartReportDue(&C->Report, C->Counters.Overruns + C->Counters.LineErrors, C->Counters.ReceivedBytes) != 0;
     WdfInterruptReleaseLock(Interrupt);
 
     // A new wait mask may be set on another processor right here.  Its waiter could then see an
@@ -322,6 +327,27 @@ VOID EvtInterruptDpc(WDFINTERRUPT Interrupt, WDFOBJECT AssociatedObject)
     if (Drained) {
         SerCx2PioTransmitDrainFifoComplete(C->PioTransmit);
     }
+    if (Report) {
+        WdfWorkItemEnqueue(C->ReportWork);
+    }
+}
+
+static void LogCounters(PDEVICE_CONTEXT C, const char *When)
+{
+    UART_COUNTERS N;
+
+    WdfInterruptAcquireLock(C->Interrupt);
+    N = C->Counters;
+    WdfInterruptReleaseLock(C->Interrupt);
+    LogF("%s: %lu interrupts, %lu received, %lu sent, %lu overruns, %lu line errors, %lu breaks, %lu times full",
+         When, N.Interrupts, N.ReceivedBytes, N.SentBytes, N.Overruns, N.LineErrors, N.Breaks, N.RingFull);
+}
+
+// The port stays open until Windows stops, and nothing is logged then, so the counters are written
+// on the way.
+VOID EvtReportWork(WDFWORKITEM WorkItem)
+{
+    LogCounters(GetContext(WdfWorkItemGetParentObject(WorkItem)), "traffic");
 }
 
 NTSTATUS EvtInterruptEnable(WDFINTERRUPT Interrupt, WDFDEVICE Device)       // interrupt lock held
@@ -508,6 +534,7 @@ NTSTATUS EvtFileOpen(WDFDEVICE Device)
 
     WdfInterruptAcquireLock(C->Interrupt);
     RtlZeroMemory(&C->Counters, sizeof(C->Counters));
+    UartReportReset(&C->Report);
     C->Errors = 0;
     C->WaitMask = 0;
     WdfInterruptReleaseLock(C->Interrupt);
@@ -519,15 +546,12 @@ NTSTATUS EvtFileOpen(WDFDEVICE Device)
 VOID EvtFileClose(WDFDEVICE Device)
 {
     PDEVICE_CONTEXT C = GetContext(Device);
-    UART_COUNTERS   N;
 
     WdfInterruptAcquireLock(C->Interrupt);
-    N = C->Counters;
     C->WaitMask = 0;
     WdfInterruptReleaseLock(C->Interrupt);
     LogF("port closed: %ld device control requests seen first", C->PreprocessedRequests);
-    LogF("  %lu interrupts, %lu received, %lu sent, %lu overruns, %lu line errors, %lu breaks, %lu times full",
-         N.Interrupts, N.ReceivedBytes, N.SentBytes, N.Overruns, N.LineErrors, N.Breaks, N.RingFull);
+    LogCounters(C, "  total");
 }
 
 // The settings of the client's UARTSerialBus entry in ACPI.
@@ -893,6 +917,19 @@ static NTSTATUS CreateInterrupt(PDEVICE_CONTEXT C)
     return WdfInterruptCreate(C->Device, &Config, WDF_NO_OBJECT_ATTRIBUTES, &C->Interrupt);
 }
 
+static NTSTATUS CreateReportWork(PDEVICE_CONTEXT C)
+{
+    WDF_WORKITEM_CONFIG   Config;
+    WDF_OBJECT_ATTRIBUTES Attributes;
+
+    UartReportReset(&C->Report);
+    WDF_WORKITEM_CONFIG_INIT(&Config, EvtReportWork);
+    Config.AutomaticSerialization = FALSE;
+    WDF_OBJECT_ATTRIBUTES_INIT(&Attributes);
+    Attributes.ParentObject = C->Device;
+    return WdfWorkItemCreate(&Config, &Attributes, &C->ReportWork);
+}
+
 static NTSTATUS CreateSerialObjects(PDEVICE_CONTEXT C)
 {
     SERCX2_CONFIG              Config;
@@ -972,7 +1009,10 @@ NTSTATUS EvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT Init)
     (void)UartFlowFromHandflow(C->Handflow.ControlHandShake, C->Handflow.FlowReplace, &C->Flow);
     (void)UartPlanClock(DEFAULT_BAUD, &C->Clock);
 
-    Status = CreateInterrupt(C);
+    Status = CreateReportWork(C);
+    if (NT_SUCCESS(Status)) {
+        Status = CreateInterrupt(C);
+    }
     if (NT_SUCCESS(Status)) {
         Status = CreateSerialObjects(C);
     }

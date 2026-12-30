@@ -132,6 +132,32 @@ unsigned int UartPackWord(const unsigned char *Data, unsigned int Length)
     return Word;
 }
 
+void UartReportReset(UART_REPORT *Report)
+{
+    Report->SeenErrors = 0;
+    Report->NextBytes = UART_REPORT_FIRST_BYTES;
+    Report->ErrorLinesLeft = UART_REPORT_MAX_ERRORS;
+}
+
+int UartReportDue(UART_REPORT *Report, unsigned int Errors, unsigned int Bytes)
+{
+    int Due = 0;
+
+    if (Errors != Report->SeenErrors) {
+        Report->SeenErrors = Errors;
+        if (Report->ErrorLinesLeft != 0) {
+            Report->ErrorLinesLeft--;
+            Due = 1;
+        }
+    }
+    while (Report->NextBytes != 0 && Bytes >= Report->NextBytes) {
+        Report->NextBytes = (Report->NextBytes > 0xFFFFFFFFU / UART_REPORT_GROWTH)
+                                ? 0 : Report->NextBytes * UART_REPORT_GROWTH;
+        Due = 1;
+    }
+    return Due;
+}
+
 // DTR has no wire here, so a request for it is accepted and has no effect.  The Xon/Xoff limits are
 // not looked at: the Bluetooth driver fills them in although it uses RTS/CTS only.
 int UartFlowFromHandflow(unsigned int ControlHandShake, unsigned int FlowReplace, UART_FLOW *Flow)

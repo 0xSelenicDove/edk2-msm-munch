@@ -97,6 +97,35 @@ static void TestFlow(void)
     CHECK(!UartFlowFromHandflow(0x10, 0x80, &F));       // DSR handshake
 }
 
+static void TestReport(void)
+{
+    UART_REPORT  R;
+    unsigned int Lines = 0;
+    unsigned int I;
+
+    UartReportReset(&R);
+    CHECK(!UartReportDue(&R, 0, 0));
+    CHECK(!UartReportDue(&R, 0, UART_REPORT_FIRST_BYTES - 1));
+    CHECK(UartReportDue(&R, 0, UART_REPORT_FIRST_BYTES));
+    CHECK(!UartReportDue(&R, 0, UART_REPORT_FIRST_BYTES + 1));          // once per step
+    CHECK(UartReportDue(&R, 1, UART_REPORT_FIRST_BYTES + 1));           // a new error
+    CHECK(!UartReportDue(&R, 1, UART_REPORT_FIRST_BYTES + 1));          // the same error
+    CHECK(UartReportDue(&R, 1, 100 * UART_REPORT_FIRST_BYTES));         // several steps at once: one line
+    CHECK(!UartReportDue(&R, 1, 100 * UART_REPORT_FIRST_BYTES));
+
+    UartReportReset(&R);
+    for (I = 1; I <= 1000; I++) {
+        Lines += UartReportDue(&R, I, 0) ? 1U : 0U;
+    }
+    CHECK(Lines == UART_REPORT_MAX_ERRORS);                             // a bad line cannot fill the disk
+    CHECK(UartReportDue(&R, 1000, UART_REPORT_FIRST_BYTES));            // the amount is still reported
+
+    UartReportReset(&R);
+    CHECK(UartReportDue(&R, 0, 0xFFFFFFFFU));                           // ends, although the next step overflows
+    CHECK(!UartReportDue(&R, 0, 0xFFFFFFFFU));
+    CHECK(!UartReportDue(&R, 0, 5));                                    // the byte counter wrapped around
+}
+
 int main(void)
 {
     TestClockIsTheOneProvenInFirmware();
@@ -105,6 +134,7 @@ int main(void)
     TestRing();
     TestPackWord();
     TestFlow();
+    TestReport();
     printf("%d checks, %s\n", mChecks, mFailed ? "FAILED" : "all passed");
     return mFailed;
 }

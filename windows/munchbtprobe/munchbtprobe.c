@@ -6,7 +6,9 @@
  * does, sends HCI Reset and the Qualcomm version request, and writes the answers to
  * \SystemRoot\Temp\munchbtprobe.log.  Then it closes the port and does nothing more.
  *
- * It goes on top of ACPI\MUBT0001, an ID of its own, so that no Bluetooth driver binds to it.
+ * It goes on top of ACPI\MUBT0001, an ID of its own, so that no Bluetooth driver binds to it.  The
+ * firmware now names the chip QCOM2571 for Qualcomm's driver, so to use this test, change _HID of
+ * BTH0 in AcpiTables/munch/bluetooth.asl to MUBT0001 and rebuild DSDT.aml.
  */
 
 #include <ntddk.h>

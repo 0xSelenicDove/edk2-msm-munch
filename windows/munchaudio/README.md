@@ -7,8 +7,8 @@ There is no sound device in Windows yet. So far this folder holds `munchadsp`, a
 3. lets the ADSP make two short beeps on the top and two on the bottom speaker,
 4. switches the amps and the audio processor off again.
 
-Starting and stopping the ADSP and reaching the amps work on the phone (2026-12-30). The beeps have not run on a phone
-yet. `ampsetup.c` refuses to switch an amp on with the booster on or a high gain, because there is no speaker protection
+On the phone (2026-12-30) the top speaker plays both beeps. The bottom amp stopped with a stream error, because both of
+its inputs listened to the same slot; the fix has not run on a phone yet. `ampsetup.c` refuses to switch an amp on with the booster on or a high gain, because there is no speaker protection
 yet. Nothing is flashed.
 
 ## Run it

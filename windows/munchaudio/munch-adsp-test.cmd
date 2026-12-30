@@ -36,6 +36,8 @@ if errorlevel 1 (
   sc delete %TOOL% >nul
   exit /b 1
 )
+rem The driver cannot write its log while something else reads it, so give it time first.
+timeout /t 6 /nobreak >nul
 rem Stopping waits until the test has shut the audio processor down.
 sc stop %TOOL% >nul
 for /l %%I in (1,1,30) do (

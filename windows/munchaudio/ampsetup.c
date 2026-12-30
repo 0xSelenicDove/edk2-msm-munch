@@ -74,7 +74,8 @@ bool AmpConfigure(const AMP_IO *Io, uint8_t Slot, uint32_t Gain)
             return false;
         }
     }
-    return Update(Io, 0x26, 0x000F, Slot) &&
+    // The second input is not used, but on the same slot as the first it makes the chip report a stream error.
+    return Update(Io, 0x26, 0x00FF, (uint16_t)(Slot | ((1U - Slot) << 4))) &&
            Update(Io, REG_AMP, AMP_GAIN_MASK, (uint16_t)(Gain << AMP_GAIN_SHIFT));
 }
 

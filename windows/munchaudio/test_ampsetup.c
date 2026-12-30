@@ -18,6 +18,7 @@ static void Defaults(CHIP *Chip)
     Chip->Reg[0x03] = 0x0C74;
     Chip->Reg[0x20] = 0x2890;
     Chip->Reg[0x22] = 0x045C;
+    Chip->Reg[0x26] = 0x0010;
     Chip->Reg[0x51] = 0x0080;
     Chip->Reg[0x52] = 0x56DC;
 }
@@ -45,6 +46,9 @@ static bool Read(void *C, uint8_t Register, uint16_t *Value)
     *Value = Chip->Reg[Register];
     if (Register == 0x10) {
         *Value = Chip->Fault || (Chip->FaultWhenOn && On) ? 0x001E : 0x0016;
+        if (On && (Chip->Reg[0x26] & 0xF) == ((Chip->Reg[0x26] >> 4) & 0xF)) {
+            *Value |= 0x40;                                             // both inputs on one slot: seen on munch
+        }
     } else if (Register == 0x11) {
         *Value = !Off && Chip->Clock && (Chip->Reg[1] & 4) != 0 ? 0x00C0 : 0;
     }
@@ -93,11 +97,14 @@ int main(void)
 
     assert(AmpConfigure(&Io, 1, AMP_GAIN_TEST));
     assert(Chip.Reg[0] == 1 && Chip.Reg[0x20] == 0x0890 && Chip.Reg[0x21] == 0x00F1 && Chip.Reg[0x22] == 0x043C);
-    assert(Chip.Reg[0x23] == 1 && Chip.Reg[0x26] == 1 && Chip.Reg[0x51] == 0);
+    assert(Chip.Reg[0x23] == 1 && Chip.Reg[0x26] == 0x01 && Chip.Reg[0x51] == 0);
     assert(Chip.Reg[0x52] == ((0x56DC & ~0x1FE0) | (45 << 5)));         // the other amp settings stay
     assert(AmpPowerUp(&Io, &Status) && (Chip.Reg[0] & 0x1B) == 8);
     assert(AmpIsHealthy(&Io, &Status) && Status.Alarms == 0x16);
     assert(AmpPowerDown(&Io) && (Chip.Reg[0] & 0x1B) == 1);
+
+    Chip = Fresh();
+    assert(AmpConfigure(&Io, 0, AMP_GAIN_TEST) && Chip.Reg[0x26] == 0x10 && AmpPowerUp(&Io, &Status));
 
     assert(!AmpConfigure(&Io, 2, AMP_GAIN_TEST) && !AmpConfigure(&Io, 0, AMP_GAIN_LIMIT + 1));
 

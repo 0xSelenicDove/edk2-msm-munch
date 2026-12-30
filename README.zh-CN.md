@@ -41,6 +41,7 @@
 * **USB 主机模式可用：** `MunchOtgDxe` 为接口供电（VBUS），`MunchUsbDxe` 在 Windows 启动前将 USB 控制器初始化为主机模式，因此 **USB 鼠标/键盘可在 Windows 中使用**，走的是 Windows 标准 xHCI 驱动。
 * **触摸屏可用：** `MunchTouchDxe` 为 FocalTech 控制器供电并初始化（RPMh 电源、复位、SPI 引擎），再由一个小型 Windows 驱动 `munchfts`（`windows/munchfts`）以 10 点 HID 触摸屏的形式向 Windows 上报触摸。详见[触摸屏](docs/windows-hardware-notes.zh-CN.md#touchscreen-munchfts)。
 * **Wi-Fi 可用：** `MunchPcieDxe` 为 QCA6390 供电、建立 PCIe 链路并允许它访问内存，这样高通的 Windows 驱动就能运行它。详见 [Wi-Fi](docs/windows-hardware-notes.zh-CN.md#wifi)。
+* **蓝牙已在测试机上可用，但还需要本项目无法提供的文件：** `MunchBtDxe` 为 QCA6390 的蓝牙部分供电，`munchuart`（`windows/munchuart`）是它在 Windows 中的串口驱动。此外 Windows 还需要打过补丁的高通驱动和芯片固件，仓库中没有收录。详见[蓝牙](docs/windows-hardware-notes.zh-CN.md#bluetooth-qca6390)。
 * **随机出现的 `CLOCK_WATCHDOG_TIMEOUT` 蓝屏已修复：** 此前，引导镜像中 Android 内核所在的内存也交给了 Windows 使用。其中有一页（`0xA2200000`，内核的 RTIC 表），任何 CPU 核心一旦清零它就会卡死。现在这 64 MB 区域已保留；以前每次必崩的 `sfc /scannow` 也能跑完了。
 * **安静启动：** 只显示徽标和启动菜单提示，驱动状态文字已关闭（`MUNCH_QUIET_BOOT`）。
 
@@ -48,10 +49,10 @@
 
 ## 🙋 欢迎帮忙
 
-这是一个单人维护、只有一台测试机的项目。到目前为止的每一部分（USB 主机、触摸、时钟、Wi-Fi）都是通过阅读 Linux 设备树，再编写一个小型固件驱动和一个 Windows 驱动实现的。如果你有 POCO F4 / Redmi K40S，即使不会写代码也能帮上忙：
+这是一个单人维护、只有一台测试机的项目。到目前为止的每一部分（USB 主机、触摸、时钟、Wi-Fi、蓝牙）都是通过阅读 Linux 设备树，再编写一个小型固件驱动和一个 Windows 驱动实现的。如果你有 POCO F4 / Redmi K40S，即使不会写代码也能帮上忙：
 
 * **试用并反馈。** 提交一份[设备测试报告](https://github.com/0xSelenicDove/edk2-msm-munch/issues/new?template=device-test-report-zh-CN.yml)：手机版本（内存大小、国行/国际版）、使用的构建、哪些能用、哪些不能用。
-* **认领任务：** Windows 蓝牙、触摸边缘校准和睡眠/恢复、关机时的 `INTERNAL_POWER_ERROR`、音频。带有 [`help wanted`](https://github.com/0xSelenicDove/edk2-msm-munch/labels/help%20wanted) 标签的 Issue 说明了从哪里入手。
+* **认领任务：** 不分发高通文件的蓝牙安装方法、触摸边缘校准和睡眠/恢复、关机时的 `INTERNAL_POWER_ERROR`、音频。带有 [`help wanted`](https://github.com/0xSelenicDove/edk2-msm-munch/labels/help%20wanted) 标签的 Issue 说明了从哪里入手。
 * 构建、真机测试和 A/B 槽流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。固件由 CI 构建，不需要本地 EDK2 工具链。
 * 相关项目：[woa-installer](https://github.com/0xSelenicDove/woa-installer)，一键双系统安装器。
 

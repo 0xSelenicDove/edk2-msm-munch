@@ -41,6 +41,7 @@
 * **USB host works:** `MunchOtgDxe` powers the port (VBUS) and `MunchUsbDxe` brings the USB controller up in host mode before Windows starts, so a **USB mouse/keyboard works in Windows** through Windows' standard xHCI driver.
 * **Touchscreen works:** `MunchTouchDxe` powers the FocalTech controller (RPMh rails, reset, SPI engine) and a small Windows driver, `munchfts` (`windows/munchfts`), reports touches to Windows as a 10-point HID touchscreen. See [Touchscreen](docs/windows-hardware-notes.md#touchscreen-munchfts).
 * **Wi-Fi works:** `MunchPcieDxe` powers the QCA6390, brings up its PCIe link and lets it reach memory, so Qualcomm's Windows driver can run it. See [Wi-Fi](docs/windows-hardware-notes.md#wifi).
+* **Bluetooth works on the test phone, but needs files this project cannot provide:** `MunchBtDxe` powers the Bluetooth side of the QCA6390 and `munchuart` (`windows/munchuart`) is its serial port in Windows. On top of that, Windows needs a patched Qualcomm driver and the chip's firmware, which are not included. See [Bluetooth](docs/windows-hardware-notes.md#bluetooth-qca6390).
 * **Random `CLOCK_WATCHDOG_TIMEOUT` crashes fixed:** Windows was given the memory where the Android kernel of the boot image loads. One page there (`0xA2200000`, the kernel's RTIC table) freezes any CPU core that clears it. That 64 MB area is now reserved, and `sfc /scannow`, which used to crash every time, finishes.
 * **Quiet start:** only the logo and the boot menu hint; driver status text is switched off (`MUNCH_QUIET_BOOT`).
 
@@ -48,10 +49,10 @@
 
 ## 🙋 Help wanted
 
-This port is a one-person effort on one phone, and every piece so far (USB host, touch, clock, Wi-Fi) came from reading the Linux device tree and writing a small firmware driver plus a Windows driver. If you have a POCO F4 / Redmi K40S, you can help even without coding:
+This port is a one-person effort on one phone, and every piece so far (USB host, touch, clock, Wi-Fi, Bluetooth) came from reading the Linux device tree and writing a small firmware driver plus a Windows driver. If you have a POCO F4 / Redmi K40S, you can help even without coding:
 
 * **Try it and report back.** Open a [device test report](https://github.com/0xSelenicDove/edk2-msm-munch/issues/new?template=device-test-report.yml): which phone variant (RAM size, China or global model), which build, what worked and what did not.
-* **Pick an open piece:** Bluetooth in Windows, touch edge calibration and sleep/resume, the shutdown `INTERNAL_POWER_ERROR`, audio. Issues labelled [`help wanted`](https://github.com/0xSelenicDove/edk2-msm-munch/labels/help%20wanted) say where to start.
+* **Pick an open piece:** a way to set up Bluetooth without passing on Qualcomm's files, touch edge calibration and sleep/resume, the shutdown `INTERNAL_POWER_ERROR`, audio. Issues labelled [`help wanted`](https://github.com/0xSelenicDove/edk2-msm-munch/labels/help%20wanted) say where to start.
 * See [CONTRIBUTING.md](CONTRIBUTING.md) for how builds, device testing and the A/B slot flow work. CI builds the firmware, so you do not need a local EDK2 toolchain.
 * Related project: [woa-installer](https://github.com/0xSelenicDove/woa-installer), the one-click dual-boot installer.
 

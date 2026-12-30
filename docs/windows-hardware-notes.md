@@ -69,3 +69,24 @@ The driver normally uses generic board data. If it finds `bdwlan.eff`, it loads 
 The driver log confirmed the file loaded. Link speed stayed the same in one test. Range has yet to be compared. Keep the file private. It belongs to Qualcomm/Xiaomi and is not included in the repository.
 
 See the [PCIe/Wi-Fi investigation](pcie-wifi-experiment.md) for the bring-up logs and earlier tests.
+
+## Bluetooth (QCA6390)
+
+Bluetooth works in Windows on the test phone (2026-12-29): pairing, headset audio while streaming music from the internet, and signing in with a passkey from another device. It also came back after a restart and after a few seconds of sleep. Longer sleep, battery use and headset microphones still need testing.
+
+The repository has only part of what Windows needs. The rest belongs to Qualcomm and cannot be published here, so there is no ready-made package.
+
+| Part | Where it comes from |
+| :--- | :--- |
+| Power, clocks and pins | Firmware: `MunchBtDxe` |
+| Serial port driver | `windows/munchuart` in this repository |
+| Bluetooth driver `qcbtfmuart8250.sys`, patched for the QCA6390 | Not included |
+| Chip firmware: a patch file and a settings file (NVM) | Not included. Android has them on its Bluetooth partition as `htbtfw20.tlv` and `htnv20.bin` |
+
+Without the missing parts, Windows shows an unknown device for the chip. This does no harm.
+
+The Bluetooth side of the chip is connected to a UART: serial engine 6 of QUP wrapper 0, GPIO 16–19. Qualcomm's own UART driver needs a working PEP. On every boot, `MunchBtDxe` starts the clocks, tests the serial engine, powers the chip and raises `BT_EN` on GPIO 21. It then sends an HCI Reset and a version request, and writes the result to `\munch-bt.log` on the ESP. If the chip answers, it stays on for Windows.
+
+`munchuart` is a KMDF driver for Windows' serial framework (SerCx2). It binds to `ACPI\MUAR0001` from `bluetooth.asl`. The chip starts at 115200 baud and Qualcomm's driver then switches to 3 Mbaud. The port driver cannot make 3.2 Mbaud, which is the default in Qualcomm's INF. It writes the baud rates, the amount of data and any lost bytes to `C:\Windows\Temp\munchuart.log`. The *Build munchuart and munchbtprobe* workflow builds and test-signs it. `munchbtprobe` is a test client that sends the same two commands from inside Windows.
+
+The driver patches and settings came from the [elish project](https://github.com/dtpmilke/elish), which got the same chip working on a Xiaomi Pad 5 Pro.

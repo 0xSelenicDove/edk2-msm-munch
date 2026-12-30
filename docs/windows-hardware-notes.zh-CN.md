@@ -70,3 +70,25 @@ Windows 启动前，`MunchPcieDxe` 通过 RPMh 给 QCA6390 供电，并初始化
 驱动日志确认文件已加载。一次测试中连接速率没有变化，信号覆盖范围还没比较过。射频文件属于高通和小米，仓库里没有收录，请勿公开。
 
 初始化日志和早期测试结果见 [PCIe/Wi-Fi 调查笔记](pcie-wifi-experiment.zh-CN.md)（[英文原文](pcie-wifi-experiment.md)）。
+
+<a id="bluetooth-qca6390"></a>
+## 蓝牙（QCA6390）
+
+蓝牙已在测试机的 Windows 中可用（2026-12-29）：可以配对，可以一边联网播放音乐一边用蓝牙耳机收听，也可以用另一台设备上的通行密钥登录。重启后以及短短几秒的睡眠后，蓝牙都能恢复。长时间睡眠、耗电和耳机麦克风还没测试。
+
+仓库里只有 Windows 所需的一部分。其余文件属于高通，不能在这里发布，因此没有现成的安装包。
+
+| 部分 | 来源 |
+| :--- | :--- |
+| 供电、时钟和引脚 | 固件：`MunchBtDxe` |
+| 串口驱动 | 本仓库的 `windows/munchuart` |
+| 为 QCA6390 打过补丁的蓝牙驱动 `qcbtfmuart8250.sys` | 未收录 |
+| 芯片固件：一个补丁文件和一个参数文件（NVM） | 未收录。Android 的蓝牙分区中有这两个文件：`htbtfw20.tlv` 和 `htnv20.bin` |
+
+缺少这些文件时，Windows 会把芯片显示为未知设备，不影响其他功能。
+
+芯片的蓝牙部分接在 UART 上：QUP wrapper 0 的串行引擎 6，GPIO 16–19。高通自己的 UART 驱动依赖可用的 PEP。每次启动时，`MunchBtDxe` 会打开时钟、测试串行引擎、给芯片供电并拉高 GPIO 21 上的 `BT_EN`，然后发送 HCI Reset 和版本查询，把结果写到 ESP 上的 `\munch-bt.log`。芯片有应答时会保持通电，供 Windows 使用。
+
+`munchuart` 是基于 Windows 串口框架（SerCx2）的 KMDF 驱动，对应 `bluetooth.asl` 中的 `ACPI\MUAR0001`。芯片以 115200 波特率启动，随后高通驱动把速率切换到 3 Mbaud。高通 INF 默认的 3.2 Mbaud 超出了这个串口驱动支持的范围。波特率、数据量和丢失的字节会记录在 `C:\Windows\Temp\munchuart.log` 中。*Build munchuart and munchbtprobe* 工作流负责构建并做测试签名。`munchbtprobe` 是一个测试程序，在 Windows 中发送同样的两条命令。
+
+驱动补丁和设置来自 [elish 项目](https://github.com/dtpmilke/elish)，该项目已在小米平板 5 Pro 上让同款芯片正常工作。

@@ -52,7 +52,7 @@
 This port is a one-person effort on one phone, and every piece so far (USB host, touch, clock, Wi-Fi, Bluetooth) came from reading the Linux device tree and writing a small firmware driver plus a Windows driver. If you have a POCO F4 / Redmi K40S, you can help even without coding:
 
 * **Try it and report back.** Open a [device test report](https://github.com/0xSelenicDove/edk2-msm-munch/issues/new?template=device-test-report.yml): which phone variant (RAM size, China or global model), which build, what worked and what did not.
-* **Pick an open piece:** Bluetooth testing on other phones, touch edge calibration and sleep/resume, the shutdown `INTERNAL_POWER_ERROR`, audio. Issues labelled [`help wanted`](https://github.com/0xSelenicDove/edk2-msm-munch/labels/help%20wanted) say where to start.
+* **Pick an open piece:** Bluetooth testing on other phones, touch edge calibration, the shutdown `INTERNAL_POWER_ERROR`, audio. Issues labelled [`help wanted`](https://github.com/0xSelenicDove/edk2-msm-munch/labels/help%20wanted) say where to start.
 * See [CONTRIBUTING.md](CONTRIBUTING.md) for how builds, device testing and the A/B slot flow work. CI builds the firmware, so you do not need a local EDK2 toolchain.
 * Related project: [woa-installer](https://github.com/0xSelenicDove/woa-installer), the one-click dual-boot installer.
 

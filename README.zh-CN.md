@@ -52,7 +52,7 @@
 这是一个单人维护、只有一台测试机的项目。到目前为止的每一部分（USB 主机、触摸、时钟、Wi-Fi、蓝牙）都是通过阅读 Linux 设备树，再编写一个小型固件驱动和一个 Windows 驱动实现的。如果你有 POCO F4 / Redmi K40S，即使不会写代码也能帮上忙：
 
 * **试用并反馈。** 提交一份[设备测试报告](https://github.com/0xSelenicDove/edk2-msm-munch/issues/new?template=device-test-report-zh-CN.yml)：手机版本（内存大小、国行/国际版）、使用的构建、哪些能用、哪些不能用。
-* **认领任务：** 在其他手机上测试蓝牙、触摸边缘校准和睡眠/恢复、关机时的 `INTERNAL_POWER_ERROR`、音频。带有 [`help wanted`](https://github.com/0xSelenicDove/edk2-msm-munch/labels/help%20wanted) 标签的 Issue 说明了从哪里入手。
+* **认领任务：** 在其他手机上测试蓝牙、触摸边缘校准、关机时的 `INTERNAL_POWER_ERROR`、音频。带有 [`help wanted`](https://github.com/0xSelenicDove/edk2-msm-munch/labels/help%20wanted) 标签的 Issue 说明了从哪里入手。
 * 构建、真机测试和 A/B 槽流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。固件由 CI 构建，不需要本地 EDK2 工具链。
 * 相关项目：[woa-installer](https://github.com/0xSelenicDove/woa-installer)，一键双系统安装器。
 

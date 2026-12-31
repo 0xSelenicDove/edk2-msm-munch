@@ -500,7 +500,7 @@ ULONG EvtWriteBuffer(SERCX2PIOTRANSMIT PioTransmit, PUCHAR Buffer, ULONG Length)
 {
     PDEVICE_CONTEXT C = GetPioContext(PioTransmit)->Device;
     UCHAR           Chunk[HCI_CHUNK_BYTES];
-    ULONG           ChunkLength;
+    unsigned int    ChunkLength;
     ULONG           Used = 0;
 
     WdfInterruptAcquireLock(C->Interrupt);

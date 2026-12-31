@@ -29,7 +29,8 @@ If Windows crashes while the driver starts the hardware, the driver stays off af
 code 10. `retry` instead of `install` lets it try again.
 
 `mictest` restarts the sound device, records five seconds with the bottom microphone into
-`C:\Windows\Temp\munch-mic-test.wav` and prints the end of the log. The recording stays on the phone. The microphone chip
+`C:\Windows\Temp\munch-mic-test.wav` and prints the end of the log. The recording stays on the phone. Close everything that
+plays sound first, or the device cannot restart. The microphone chip
 answers (2026-12-30); recording is not tried on the phone yet.
 
 - One stream, 48 kHz, 16 bit, stereo. Windows converts everything else.

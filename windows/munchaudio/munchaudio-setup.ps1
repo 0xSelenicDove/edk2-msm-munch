@@ -47,6 +47,11 @@ switch ($Action) {
     'mictest' {
         Write-Host 'Recording 5 seconds with the bottom microphone. Speak now, until the log appears.'
         Restart-Sound MicTest 1
+        # The driver takes the value back when it starts the test.
+        if ((Get-ItemProperty $serviceKey).MicTest -ne 0) {
+            Set-ItemProperty $serviceKey -Name MicTest -Value 0 -Type DWord
+            throw 'Nothing was recorded: the sound device is in use. Close everything that plays sound and try again.'
+        }
         Get-Content (Join-Path $env:SystemRoot 'Temp\munch-audio-driver.log') -Tail 90
         Write-Host 'The recording is C:\Windows\Temp\munch-mic-test.wav. It stays on this phone; delete it when you like.'
     }

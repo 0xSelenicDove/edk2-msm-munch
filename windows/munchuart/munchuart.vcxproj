@@ -34,6 +34,7 @@
     <ClCompile Include="munchuart.c" />
     <ClCompile Include="geniuart.c" />
     <ClCompile Include="uartcore.c" />
+    <ClCompile Include="hcicore.c" />
     <ClCompile Include="filelog.c" />
     <Inf Include="munchuart.inf" />
   </ItemGroup>

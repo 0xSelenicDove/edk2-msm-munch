@@ -7,6 +7,8 @@
  * Windows' serial framework, which does the queues, timeouts and the resource hub connection.
  * The structure follows Microsoft's SerCx2 sample for the PL011 (ms-iot/rpi-iotcore, MIT licence).
  *
+ * Call audio also comes through here, see hcicore.h.
+ *
  * ACPI resources (AcpiTables/munch/bluetooth.asl):
  *   memory 0: SE6 registers             (0x00998000, 0x4000)
  *   memory 1: SE6 clock registers in GCC (0x0011772C, 0x1C)
@@ -22,6 +24,7 @@
 
 #include "filelog.h"
 #include "geniuart.h"
+#include "hcicore.h"
 #include "uartcore.h"
 
 #define DEFAULT_BAUD          115200UL
@@ -34,6 +37,7 @@
 #define IOCTL_QCOM_UART_PRIVATE    CTL_CODE(FILE_DEVICE_SERIAL_PORT, 50, METHOD_BUFFERED, FILE_ANY_ACCESS)  // 0x1B00C8
 #define IOCTL_QCOM_UART_CLOCKS_ON  CTL_CODE(FILE_DEVICE_SERIAL_PORT, 51, METHOD_BUFFERED, FILE_ANY_ACCESS)  // 0x1B00CC
 #define IOCTL_QCOM_UART_CLOCKS_OFF CTL_CODE(FILE_DEVICE_SERIAL_PORT, 52, METHOD_BUFFERED, FILE_ANY_ACCESS)  // 0x1B00D0
+C_ASSERT(HCI_CHUNK_BYTES == GENI_TX_CHUNK_BYTES);
 C_ASSERT(IOCTL_QCOM_UART_PRIVATE == 0x1B00C8);
 C_ASSERT(IOCTL_QCOM_UART_CLOCKS_ON == 0x1B00CC);
 C_ASSERT(IOCTL_QCOM_UART_CLOCKS_OFF == 0x1B00D0);
@@ -90,11 +94,13 @@ typedef struct {
     BOOLEAN           ReceivePaused;        // ring full: the FIFO holds the rest, then RTS stops the chip
     BOOLEAN           ReceiveNotify;        // SerCx2 waits for SerCx2PioReceiveReady
     BOOLEAN           TransmitActive;
+    BOOLEAN           TransmitIsVoice;      // the active transmit is ours, not SerCx2's
     BOOLEAN           TransmitNotify;       // SerCx2 waits for SerCx2PioTransmitReady
     BOOLEAN           DrainNotify;          // SerCx2 waits for SerCx2PioTransmitDrainFifoComplete
     UART_COUNTERS     Counters;
     UART_REPORT       Report;
     UART_RING         Ring;
+    HCI_WATCH         Hci;
 } DEVICE_CONTEXT, *PDEVICE_CONTEXT;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(DEVICE_CONTEXT, GetContext)
@@ -142,13 +148,16 @@ EVT_SERCX2_PIO_TRANSMIT_PURGE_FIFO EvtTransmitPurge;
 static void ReceiveLocked(PDEVICE_CONTEXT C)
 {
     ULONG   Got = GeniDrainReceive(&C->Uart, &C->Ring);
-    BOOLEAN Full = RingSpace(&C->Ring) == 0;
+    BOOLEAN Full;
 
     C->Counters.ReceivedBytes += Got;
     if (Got != 0) {
-        C->PendingEvents |= RECEIVE_WAIT_EVENTS;
+        if (HciFilterReceived(&C->Hci, &C->Ring, Got) != 0) {
+            C->PendingEvents |= RECEIVE_WAIT_EVENTS;
+        }
         (void)WdfInterruptQueueDpcForIsr(C->Interrupt);
     }
+    Full = RingSpace(&C->Ring) == 0;
     if (Full != C->ReceivePaused) {
         C->ReceivePaused = Full;
         GeniEnableInterrupts(&C->Uart, !Full);
@@ -168,6 +177,7 @@ static BOOLEAN ProgramClockLocked(PDEVICE_CONTEXT C, const UART_CLOCK_PLAN *Plan
     if (Ok) {
         C->Clock = *Plan;
     }
+    HciReset(&C->Hci);
     GeniStartReceive(&C->Uart);
     return Ok;
 }
@@ -177,12 +187,42 @@ static ULONG CancelTransmitLocked(PDEVICE_CONTEXT C)
 {
     ULONG Left = 0;
 
-    if (C->Running && C->TransmitActive) {
+    if (C->Running && C->TransmitActive && !C->TransmitIsVoice) {
         Left = GeniCancelTransmit(&C->Uart);
         C->TransmitActive = FALSE;
+        C->Hci.FromHost.Count = 0;          // the next byte starts a new packet
+        C->Hci.FromHost.Total = 0;
         (void)WdfInterruptQueueDpcForIsr(C->Interrupt);
     }
     return Left;
+}
+
+static void StartTransmitLocked(PDEVICE_CONTEXT C, const UCHAR *Data, ULONG Length, BOOLEAN IsVoice)
+{
+    C->TransmitActive = TRUE;
+    C->TransmitIsVoice = IsVoice;
+    C->Counters.SentBytes += Length;
+    GeniStartTransmit(&C->Uart, Data, Length);
+}
+
+// Voice goes out between two packets of Windows.
+static void SendVoiceLocked(PDEVICE_CONTEXT C)
+{
+    UCHAR Chunk[HCI_CHUNK_BYTES];
+    ULONG Length;
+
+    if (!C->Running || C->TransmitActive) {
+        return;
+    }
+    Length = HciNextVoice(&C->Hci, Chunk);
+    if (Length != 0) {
+        StartTransmitLocked(C, Chunk, Length, TRUE);
+    }
+}
+
+static BOOLEAN IsTransmitReadyLocked(const DEVICE_CONTEXT *C)
+{
+    return !C->TransmitActive && !HciVoiceIsPartlySent(&C->Hci);
 }
 
 static NTSTATUS SetBaud(PDEVICE_CONTEXT C, ULONG Baud)
@@ -296,11 +336,12 @@ VOID EvtInterruptDpc(WDFINTERRUPT Interrupt, WDFOBJECT AssociatedObject)
     UNREFERENCED_PARAMETER(AssociatedObject);
 
     WdfInterruptAcquireLock(Interrupt);
+    SendVoiceLocked(C);
     ReceiveReady = C->ReceiveNotify && RingCount(&C->Ring) != 0;
     if (ReceiveReady) {
         C->ReceiveNotify = FALSE;
     }
-    TransmitReady = C->TransmitNotify && !C->TransmitActive;
+    TransmitReady = C->TransmitNotify && IsTransmitReadyLocked(C);
     if (TransmitReady) {
         C->TransmitNotify = FALSE;
     }
@@ -310,7 +351,8 @@ VOID EvtInterruptDpc(WDFINTERRUPT Interrupt, WDFOBJECT AssociatedObject)
     }
     Events = C->PendingEvents & C->WaitMask;
     C->PendingEvents = 0;
-    Report = UartReportDue(&C->Report, C->Counters.Overruns + C->Counters.LineErrors, C->Counters.ReceivedBytes) != 0;
+    Report = UartReportDue(&C->Report, C->Counters.Overruns + C->Counters.LineErrors, C->Counters.ReceivedBytes) != 0 ||
+             HciHasNews(&C->Hci);
     WdfInterruptReleaseLock(Interrupt);
 
     // A new wait mask may be set on another processor right here.  Its waiter could then see an
@@ -343,11 +385,54 @@ static void LogCounters(PDEVICE_CONTEXT C, const char *When)
          When, N.Interrupts, N.ReceivedBytes, N.SentBytes, N.Overruns, N.LineErrors, N.Breaks, N.RingFull);
 }
 
+static void LogPacket(const HCI_RECORD *Record)
+{
+    char  Text[2 * HCI_RECORD_BYTES + 1];
+    ULONG Length = min(Record->Length, HCI_RECORD_BYTES);
+    ULONG I;
+
+    for (I = 0; I < Length; I++) {
+        Text[2 * I] = "0123456789abcdef"[Record->Data[I] >> 4];
+        Text[2 * I + 1] = "0123456789abcdef"[Record->Data[I] & 15];
+    }
+    Text[2 * Length] = 0;
+    LogF("call: %s %s", Record->FromChip ? "chip" : "host", Text);
+}
+
+static void LogCallAudio(PDEVICE_CONTEXT C)
+{
+    HCI_RECORD      Record;
+    HCI_VOICE_COUNT Voice;
+    BOOLEAN         HasRecord;
+    BOOLEAN         HasVoice;
+
+    do {
+        WdfInterruptAcquireLock(C->Interrupt);
+        HasRecord = HciTakeRecord(&C->Hci, &Record) != 0;
+        HasVoice = !HasRecord && HciTakeVoiceCount(&C->Hci, &Voice);
+        WdfInterruptReleaseLock(C->Interrupt);
+        if (HasRecord) {
+            LogPacket(&Record);
+        }
+    } while (HasRecord);
+    if (HasVoice) {
+        LogF("result: voice link: %lu packets, %lu bytes, %lu damaged, loudest %lu; %lu sent, %lu dropped",
+             Voice.Received, Voice.ReceivedBytes, Voice.Damaged, Voice.Peak, Voice.Sent, Voice.Dropped);
+    }
+}
+
 // The port stays open until Windows stops, and nothing is logged then, so the counters are written
 // on the way.
 VOID EvtReportWork(WDFWORKITEM WorkItem)
 {
-    LogCounters(GetContext(WdfWorkItemGetParentObject(WorkItem)), "traffic");
+    PDEVICE_CONTEXT C = GetContext(WdfWorkItemGetParentObject(WorkItem));
+    ULONG           Lost;
+
+    WdfInterruptAcquireLock(C->Interrupt);
+    Lost = (C->Hci.FromHost.Lost || C->Hci.FromChip.Lost) ? 1 : 0;
+    WdfInterruptReleaseLock(C->Interrupt);
+    LogCallAudio(C);
+    LogCounters(C, Lost == 0 ? "traffic" : "traffic (packets not understood)");
 }
 
 NTSTATUS EvtInterruptEnable(WDFINTERRUPT Interrupt, WDFDEVICE Device)       // interrupt lock held
@@ -414,17 +499,19 @@ BOOLEAN EvtReceiveCancelReady(SERCX2PIORECEIVE PioReceive)
 ULONG EvtWriteBuffer(SERCX2PIOTRANSMIT PioTransmit, PUCHAR Buffer, ULONG Length)
 {
     PDEVICE_CONTEXT C = GetPioContext(PioTransmit)->Device;
-    ULONG           Sent = 0;
+    UCHAR           Chunk[HCI_CHUNK_BYTES];
+    ULONG           ChunkLength;
+    ULONG           Used = 0;
 
     WdfInterruptAcquireLock(C->Interrupt);
-    if (C->Running && !C->TransmitActive && Length != 0) {
-        Sent = min(Length, GENI_TX_CHUNK_BYTES);
-        C->TransmitActive = TRUE;
-        C->Counters.SentBytes += Sent;
-        GeniStartTransmit(&C->Uart, Buffer, Sent);
+    if (C->Running && IsTransmitReadyLocked(C) && Length != 0) {
+        Used = HciFromHost(&C->Hci, Buffer, Length, Chunk, &ChunkLength);
+        if (ChunkLength != 0) {
+            StartTransmitLocked(C, Chunk, ChunkLength, FALSE);
+        }
     }
     WdfInterruptReleaseLock(C->Interrupt);
-    return Sent;
+    return Used;
 }
 
 VOID EvtTransmitEnableReady(SERCX2PIOTRANSMIT PioTransmit)
@@ -433,7 +520,7 @@ VOID EvtTransmitEnableReady(SERCX2PIOTRANSMIT PioTransmit)
     BOOLEAN         Ready;
 
     WdfInterruptAcquireLock(C->Interrupt);
-    Ready = !C->TransmitActive;
+    Ready = IsTransmitReadyLocked(C);
     C->TransmitNotify = !Ready;
     WdfInterruptReleaseLock(C->Interrupt);
     if (Ready) {
@@ -498,10 +585,12 @@ VOID EvtPurgeFifos(WDFDEVICE Device, BOOLEAN PurgeRxFifo, BOOLEAN PurgeTxFifo)
 
     WdfInterruptAcquireLock(C->Interrupt);
     if (PurgeRxFifo) {
+        if (C->Running) {
+            ReceiveLocked(C);               // the filter has to see everything
+        }
         RingReset(&C->Ring);
         C->PendingEvents &= ~RECEIVE_WAIT_EVENTS;
         if (C->Running) {
-            GeniDiscardReceive(&C->Uart);
             ReceiveLocked(C);               // ends a pause
         }
     }
@@ -871,6 +960,7 @@ NTSTATUS EvtD0Entry(WDFDEVICE Device, WDF_POWER_DEVICE_STATE PreviousState)
     GeniInitialize(&C->Uart);
     GeniDiscardReceive(&C->Uart);
     RingReset(&C->Ring);
+    HciReset(&C->Hci);
     C->ReceivePaused = FALSE;
     C->TransmitActive = FALSE;
     GeniSetFlow(&C->Uart, &C->Flow);
@@ -899,6 +989,7 @@ NTSTATUS EvtD0ExitPreInterruptsDisabled(WDFDEVICE Device, WDF_POWER_DEVICE_STATE
 
     UNREFERENCED_PARAMETER(TargetState);
     WdfInterruptAcquireLock(C->Interrupt);
+    C->TransmitIsVoice = FALSE;             // cancel that, too
     (void)CancelTransmitLocked(C);
     GeniStopReceive(&C->Uart);
     GeniDisableInterrupts(&C->Uart);
@@ -1016,7 +1107,7 @@ NTSTATUS EvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT Init)
     if (NT_SUCCESS(Status)) {
         Status = CreateSerialObjects(C);
     }
-    LogF("device add %08x", Status);
+    LogF("device add %08x, with call audio filter", Status);
     return Status;
 }
 

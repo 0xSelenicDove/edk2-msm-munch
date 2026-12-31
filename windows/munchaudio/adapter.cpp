@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 /*
- * adapter - the Windows sound device "munch built-in audio": start, stop and power.  wave.cpp and topology.cpp describe
- * it to Windows, playback.c and recording.c do the work.
+ * adapter - the Windows sound device "munch built-in audio": start, stop and power.  wave.cpp, topology.cpp and
+ * headsettopology.cpp describe it to Windows, playback.c, recording.c and headset.c do the work.
  */
 #include "miniports.h"
 
@@ -12,7 +12,7 @@ extern "C" {
 DRIVER_INITIALIZE DriverEntry;
 }
 
-#define MAX_SUBDEVICES  4U
+#define MAX_SUBDEVICES  8U
 
 static PDRIVER_UNLOAD mPortUnload;
 
@@ -114,41 +114,34 @@ static NTSTATUS AddSubdevice(PDEVICE_OBJECT Device, PIRP Irp, PRESOURCELIST Reso
     return Status;
 }
 
-// The names are those in munchaudio.inf.
-static NTSTATUS AddSpeakers(PDEVICE_OBJECT Device, PIRP Irp, PRESOURCELIST Resources)
+// One of the four.  The names are those in munchaudio.inf.
+static NTSTATUS AddEnd(PDEVICE_OBJECT Device, PIRP Irp, PRESOURCELIST Resources, SOUND_END End)
 {
-    PPORT    Wave;
-    PPORT    Topology;
-    NTSTATUS Status;
+    static const struct {
+        PCWSTR Wave;
+        PCWSTR Topology;
+        ULONG  TopologyPin;
+    } Ends[] = {
+        { L"Wave", L"Topology", TOPOLOGY_PIN_WAVE },
+        { L"MicWave", L"MicTopology", MIC_TOPOLOGY_PIN_WAVE },
+        { L"HeadsetWave", L"HeadsetTopology", HEADSET_PIN_WAVE },
+        { L"HeadsetMicWave", L"HeadsetMicTopology", HEADSET_PIN_WAVE }
+    };
+    const bool Capture = End == SoundMicrophone || End == SoundHeadsetMicrophone;
+    const bool Headset = End == SoundHeadsetSpeaker || End == SoundHeadsetMicrophone;
+    PPORT      Wave;
+    PPORT      Topology;
+    NTSTATUS   Status;
 
-    Status = AddSubdevice(Device, Irp, Resources, L"Wave", CLSID_PortWaveRT, NewWaveMiniport(false), &Wave);
+    Status = AddSubdevice(Device, Irp, Resources, Ends[End].Wave, CLSID_PortWaveRT, NewWaveMiniport(End), &Wave);
     if (!NT_SUCCESS(Status)) {
         return Status;
     }
-    Status = AddSubdevice(Device, Irp, Resources, L"Topology", CLSID_PortTopology, NewTopologyMiniport(false),
-                          &Topology);
+    Status = AddSubdevice(Device, Irp, Resources, Ends[End].Topology, CLSID_PortTopology,
+                          Headset ? NewHeadsetTopologyMiniport(Capture) : NewTopologyMiniport(Capture), &Topology);
     if (NT_SUCCESS(Status)) {
-        Status = PcRegisterPhysicalConnection(Device, Wave, WAVE_PIN_BRIDGE, Topology, TOPOLOGY_PIN_WAVE);
-        Topology->Release();
-    }
-    Wave->Release();
-    return Status;
-}
-
-static NTSTATUS AddMicrophone(PDEVICE_OBJECT Device, PIRP Irp, PRESOURCELIST Resources)
-{
-    PPORT    Wave;
-    PPORT    Topology;
-    NTSTATUS Status;
-
-    Status = AddSubdevice(Device, Irp, Resources, L"MicWave", CLSID_PortWaveRT, NewWaveMiniport(true), &Wave);
-    if (!NT_SUCCESS(Status)) {
-        return Status;
-    }
-    Status = AddSubdevice(Device, Irp, Resources, L"MicTopology", CLSID_PortTopology, NewTopologyMiniport(true),
-                          &Topology);
-    if (NT_SUCCESS(Status)) {
-        Status = PcRegisterPhysicalConnection(Device, Topology, MIC_TOPOLOGY_PIN_WAVE, Wave, WAVE_PIN_BRIDGE);
+        Status = Capture ? PcRegisterPhysicalConnection(Device, Topology, Ends[End].TopologyPin, Wave, WAVE_PIN_BRIDGE)
+                         : PcRegisterPhysicalConnection(Device, Wave, WAVE_PIN_BRIDGE, Topology, Ends[End].TopologyPin);
         Topology->Release();
     }
     Wave->Release();
@@ -157,16 +150,17 @@ static NTSTATUS AddMicrophone(PDEVICE_OBJECT Device, PIRP Irp, PRESOURCELIST Res
 
 static NTSTATUS StartDevice(PDEVICE_OBJECT Device, PIRP Irp, PRESOURCELIST Resources)
 {
-    NTSTATUS Status = SoundOpen();
+    static const SOUND_END All[] = {
+        SoundSpeakers, SoundMicrophone, SoundHeadsetSpeaker, SoundHeadsetMicrophone
+    };
+    NTSTATUS Status = SoundOpen(Device->DriverObject);
+    ULONG    I;
 
     if (NT_SUCCESS(Status)) {
         Status = RegisterPower(Device);
     }
-    if (NT_SUCCESS(Status)) {
-        Status = AddSpeakers(Device, Irp, Resources);
-    }
-    if (NT_SUCCESS(Status)) {
-        Status = AddMicrophone(Device, Irp, Resources);
+    for (I = 0; I < ARRAYSIZE(All) && NT_SUCCESS(Status); I++) {
+        Status = AddEnd(Device, Irp, Resources, All[I]);
     }
     if (!NT_SUCCESS(Status)) {
         SoundClose();

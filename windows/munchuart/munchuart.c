@@ -25,6 +25,7 @@
 #include "filelog.h"
 #include "geniuart.h"
 #include "hcicore.h"
+#include "munchvoice.h"
 #include "uartcore.h"
 
 #define DEFAULT_BAUD          115200UL
@@ -101,6 +102,7 @@ typedef struct {
     UART_REPORT       Report;
     UART_RING         Ring;
     HCI_WATCH         Hci;
+    BOOLEAN           ExchangingVoice;      // on some processor, see ExchangeVoice
 } DEVICE_CONTEXT, *PDEVICE_CONTEXT;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(DEVICE_CONTEXT, GetContext)
@@ -111,7 +113,10 @@ typedef struct {
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(PIO_CONTEXT, GetPioContext)
 
+static PCALLBACK_OBJECT mVoice;             // the sound device listens here
+
 DRIVER_INITIALIZE DriverEntry;
+EVT_WDF_DRIVER_UNLOAD EvtDriverUnload;
 EVT_WDF_DRIVER_DEVICE_ADD EvtDeviceAdd;
 EVT_WDF_DEVICE_PREPARE_HARDWARE EvtPrepareHardware;
 EVT_WDF_DEVICE_RELEASE_HARDWARE EvtReleaseHardware;
@@ -322,6 +327,37 @@ BOOLEAN EvtInterruptIsr(WDFINTERRUPT Interrupt, ULONG MessageId)
     return TRUE;
 }
 
+// Gives the headset's sound to the sound device and queues what that answers.  The sound device must not be called with
+// the interrupt lock held.  One processor at a time, so that the packets stay in order.
+static void ExchangeVoice(PDEVICE_CONTEXT C)
+{
+    SHORT       Heard[HCI_PACKET_MAX / sizeof(SHORT)];
+    SHORT       Reply[HCI_PACKET_MAX / sizeof(SHORT)];
+    const ULONG Head = HCI_VOICE_HEAD_BYTES / sizeof(SHORT);
+    MUNCH_VOICE Voice = { sizeof(Voice), 0, Heard + Head, Reply + Head };
+    ULONG       Length;
+
+    WdfInterruptAcquireLock(C->Interrupt);
+    while (!C->ExchangingVoice) {
+        Length = HciTakeVoice(&C->Hci, (UCHAR *)Heard);
+        if (Length == 0) {
+            break;
+        }
+        C->ExchangingVoice = TRUE;
+        WdfInterruptReleaseLock(C->Interrupt);
+
+        RtlZeroMemory(Reply, sizeof(Reply));
+        RtlCopyMemory(Reply, Heard, HCI_VOICE_HEAD_BYTES);
+        Voice.Count = (Length - HCI_VOICE_HEAD_BYTES) / sizeof(SHORT);
+        ExNotifyCallback(mVoice, &Voice, NULL);
+
+        WdfInterruptAcquireLock(C->Interrupt);
+        C->ExchangingVoice = FALSE;
+        (void)HciQueueVoice(&C->Hci, (UCHAR *)Reply, Length);
+    }
+    WdfInterruptReleaseLock(C->Interrupt);
+}
+
 // Each "ready" call answers exactly one request of SerCx2: the flag is cleared under the lock
 // before the call, so that a cancel can tell whether the call is still to come.
 VOID EvtInterruptDpc(WDFINTERRUPT Interrupt, WDFOBJECT AssociatedObject)
@@ -335,6 +371,7 @@ VOID EvtInterruptDpc(WDFINTERRUPT Interrupt, WDFOBJECT AssociatedObject)
 
     UNREFERENCED_PARAMETER(AssociatedObject);
 
+    ExchangeVoice(C);
     WdfInterruptAcquireLock(Interrupt);
     SendVoiceLocked(C);
     ReceiveReady = C->ReceiveNotify && RingCount(&C->Ring) != 0;
@@ -1107,14 +1144,29 @@ NTSTATUS EvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT Init)
     if (NT_SUCCESS(Status)) {
         Status = CreateSerialObjects(C);
     }
-    LogF("device add %08x, with call audio filter", Status);
+    LogF("device add %08x, with headset sound", Status);
     return Status;
+}
+
+VOID EvtDriverUnload(WDFDRIVER Driver)
+{
+    UNREFERENCED_PARAMETER(Driver);
+    ObDereferenceObject(mVoice);
 }
 
 NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
 {
     WDF_DRIVER_CONFIG Config;
+    NTSTATUS          Status = MunchVoiceOpen(&mVoice);
 
+    if (!NT_SUCCESS(Status)) {
+        return Status;
+    }
     WDF_DRIVER_CONFIG_INIT(&Config, EvtDeviceAdd);
-    return WdfDriverCreate(DriverObject, RegistryPath, WDF_NO_OBJECT_ATTRIBUTES, &Config, WDF_NO_HANDLE);
+    Config.EvtDriverUnload = EvtDriverUnload;
+    Status = WdfDriverCreate(DriverObject, RegistryPath, WDF_NO_OBJECT_ATTRIBUTES, &Config, WDF_NO_HANDLE);
+    if (!NT_SUCCESS(Status)) {
+        ObDereferenceObject(mVoice);
+    }
+    return Status;
 }

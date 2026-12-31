@@ -35,6 +35,9 @@
   <ItemGroup>
     <ClCompile Include="adapter.cpp" />
     <ClCompile Include="topology.cpp" />
+    <ClCompile Include="headsettopology.cpp" />
+    <ClCompile Include="handsfree.c" />
+    <ClCompile Include="headset.c" />
     <ClCompile Include="wave.cpp" />
     <ClCompile Include="playback.c" />
     <ClCompile Include="guard.c" />

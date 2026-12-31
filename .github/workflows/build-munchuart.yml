@@ -8,7 +8,6 @@ on:
       - "windows/munchuart/**"
       - "windows/munchbtprobe/**"
       - "windows/munchbt/**"
-      - "windows/munchhfp/**"
       - ".github/workflows/build-munchuart.yml"
 
 jobs:
@@ -75,38 +74,6 @@ jobs:
         with:
           name: ${{ matrix.driver }}-arm64
           path: windows/${{ matrix.driver }}/out/
-
-  headset-test:
-    needs: test
-    runs-on: windows-2022
-    steps:
-      - uses: actions/checkout@v4
-      - name: Restore WDK / SDK NuGet packages
-        working-directory: windows/munchhfp
-        run: |
-          Copy-Item ..\munchfts\Directory.Build.props .
-          nuget restore ..\munchfts\packages.config -PackagesDirectory .\packages\
-      - name: Build munchhfp.sys (ARM64)
-        working-directory: windows/munchhfp
-        shell: cmd
-        run: |
-          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvarsall.bat" x64
-          msbuild munchhfp.vcxproj /p:Configuration=Release /p:Platform=ARM64 /v:m /m /nologo
-      - name: Test-sign
-        working-directory: windows/munchhfp
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path out | Out-Null
-          $sys = Get-ChildItem -Recurse -Filter munchhfp.sys | Select-Object -First 1
-          Copy-Item $sys.FullName out\munchhfp.sys
-          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=munchhfp test" -CertStoreLocation Cert:\CurrentUser\My
-          Set-AuthenticodeSignature -FilePath out\munchhfp.sys -Certificate $cert -HashAlgorithm SHA256 | Out-Null
-          if (-not (Get-AuthenticodeSignature out\munchhfp.sys).SignerCertificate) { throw "not signed" }
-          Copy-Item munch-headset-test.cmd out\
-      - uses: actions/upload-artifact@v4
-        with:
-          name: munchhfp-arm64
-          path: windows/munchhfp/out/
 
   # The Bluetooth package itself cannot be built here: it needs Qualcomm's files.
   package-builder:

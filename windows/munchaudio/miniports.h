@@ -9,16 +9,22 @@
 #include <stdunk.h>
 
 extern "C" {
+#include "headset.h"
 #include "playback.h"
 #include "playcore.h"
 #include "recording.h"
+#include "ring.h"
 }
 
 // Pins that connect the two filters.
-#define WAVE_PIN_BRIDGE         1U      // speakers and microphone
+#define WAVE_PIN_BRIDGE         1U      // of all four
 #define TOPOLOGY_PIN_WAVE       0U
 #define MIC_TOPOLOGY_PIN_WAVE   1U
+#define HEADSET_PIN_WAVE        1U      // speaker and microphone
+
+typedef enum { SoundSpeakers, SoundMicrophone, SoundHeadsetSpeaker, SoundHeadsetMicrophone } SOUND_END;
 
 // Each returns a new object with one reference, or NULL.
-PUNKNOWN NewWaveMiniport(bool Capture);
+PUNKNOWN NewWaveMiniport(SOUND_END End);
 PUNKNOWN NewTopologyMiniport(bool Capture);
+PUNKNOWN NewHeadsetTopologyMiniport(bool Capture);

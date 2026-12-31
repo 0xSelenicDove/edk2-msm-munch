@@ -1,5 +1,5 @@
 ;
-; munchaudio.inf - built-in speakers and microphone of Xiaomi munch (POCO F4)
+; munchaudio.inf - built-in speakers and microphone of Xiaomi munch (POCO F4), and calls with a Bluetooth headset
 ;
 
 [Version]
@@ -8,7 +8,7 @@ Class       = MEDIA
 ClassGuid   = {4D36E96C-E325-11CE-BFC1-08002BE10318}
 Provider    = %ManufacturerName%
 CatalogFile = munchaudio.cat
-DriverVer   = 12/30/2026,1.1.0.0
+DriverVer   = 12/31/2026,1.2.0.0
 PnpLockdown = 1
 
 [DestinationDirs]
@@ -55,6 +55,16 @@ AddInterface = %KSCATEGORY_CAPTURE%, "MicWave", MunchAudio_MicWave
 AddInterface = %KSCATEGORY_REALTIME%, "MicWave", MunchAudio_MicWave
 AddInterface = %KSCATEGORY_AUDIO%, "MicTopology", MunchAudio_MicTopology
 AddInterface = %KSCATEGORY_TOPOLOGY%, "MicTopology", MunchAudio_MicTopology
+AddInterface = %KSCATEGORY_AUDIO%, "HeadsetWave", MunchAudio_HeadsetWave
+AddInterface = %KSCATEGORY_RENDER%, "HeadsetWave", MunchAudio_HeadsetWave
+AddInterface = %KSCATEGORY_REALTIME%, "HeadsetWave", MunchAudio_HeadsetWave
+AddInterface = %KSCATEGORY_AUDIO%, "HeadsetTopology", MunchAudio_HeadsetTopology
+AddInterface = %KSCATEGORY_TOPOLOGY%, "HeadsetTopology", MunchAudio_HeadsetTopology
+AddInterface = %KSCATEGORY_AUDIO%, "HeadsetMicWave", MunchAudio_HeadsetMicWave
+AddInterface = %KSCATEGORY_CAPTURE%, "HeadsetMicWave", MunchAudio_HeadsetMicWave
+AddInterface = %KSCATEGORY_REALTIME%, "HeadsetMicWave", MunchAudio_HeadsetMicWave
+AddInterface = %KSCATEGORY_AUDIO%, "HeadsetMicTopology", MunchAudio_HeadsetMicTopology
+AddInterface = %KSCATEGORY_TOPOLOGY%, "HeadsetMicTopology", MunchAudio_HeadsetMicTopology
 
 [MunchAudio_Wave]
 AddReg = MunchAudio_Wave_AddReg
@@ -84,6 +94,34 @@ AddReg = MunchAudio_MicTopology_AddReg
 HKR,,CLSID,,%ProxyClsid%
 HKR,,FriendlyName,,%MicTopologyName%
 
+[MunchAudio_HeadsetWave]
+AddReg = MunchAudio_HeadsetWave_AddReg
+
+[MunchAudio_HeadsetWave_AddReg]
+HKR,,CLSID,,%ProxyClsid%
+HKR,,FriendlyName,,%HeadsetWaveName%
+
+[MunchAudio_HeadsetTopology]
+AddReg = MunchAudio_HeadsetTopology_AddReg
+
+[MunchAudio_HeadsetTopology_AddReg]
+HKR,,CLSID,,%ProxyClsid%
+HKR,,FriendlyName,,%HeadsetTopologyName%
+
+[MunchAudio_HeadsetMicWave]
+AddReg = MunchAudio_HeadsetMicWave_AddReg
+
+[MunchAudio_HeadsetMicWave_AddReg]
+HKR,,CLSID,,%ProxyClsid%
+HKR,,FriendlyName,,%HeadsetMicWaveName%
+
+[MunchAudio_HeadsetMicTopology]
+AddReg = MunchAudio_HeadsetMicTopology_AddReg
+
+[MunchAudio_HeadsetMicTopology_AddReg]
+HKR,,CLSID,,%ProxyClsid%
+HKR,,FriendlyName,,%HeadsetMicTopologyName%
+
 [MunchAudio_Device.NT.Services]
 AddService = munchaudio, 0x00000002, MunchAudio_Service
 
@@ -103,6 +141,10 @@ WaveName             = "munch speakers"
 TopologyName         = "munch speakers topology"
 MicWaveName          = "munch microphone"
 MicTopologyName      = "munch microphone topology"
+HeadsetWaveName        = "munch Bluetooth headset"
+HeadsetTopologyName    = "munch Bluetooth headset topology"
+HeadsetMicWaveName     = "munch Bluetooth headset microphone"
+HeadsetMicTopologyName = "munch Bluetooth headset microphone topology"
 ProxyClsid           = "{17CCA71B-ECD7-11D0-B908-00A0C9223196}"
 KSCATEGORY_AUDIO     = "{6994AD04-93EF-11D0-A3CC-00A0C9223196}"
 KSCATEGORY_RENDER    = "{65E8773E-8F56-11D0-A3B9-00A0C9223196}"

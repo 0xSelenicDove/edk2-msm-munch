@@ -135,7 +135,7 @@ NTSTATUS RecordingOpen(void)
 {
     mFailures = 0;
     mProven = false;
-    RingInit(&mRing);
+    RingInit(&mRing, &RingBuiltInFormat);
     return WorkerOpen(&mWorker, RecordWhileAttached);
 }
 

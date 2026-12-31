@@ -209,7 +209,7 @@ NTSTATUS PlaybackOpen(void)
 {
     mFailures = 0;
     mProven = false;
-    RingInit(&mRing);
+    RingInit(&mRing, &RingBuiltInFormat);
     UpdateVolume();
     return WorkerOpen(&mWorker, PlayWhileAttached);
 }

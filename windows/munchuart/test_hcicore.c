@@ -96,9 +96,9 @@ static void TestNonsensePassesUntilReset(void)
     CHECK(!mW.FromChip.Lost && !mW.FromHost.Lost && !mW.Up);
 }
 
-static void TestVoiceIsTakenOutAndSentBack(void)
+static void TestVoiceIsTakenOut(void)
 {
-    unsigned char In[200], Out[200], P[64];
+    unsigned char In[200], Out[200], P[HCI_PACKET_MAX];
     unsigned int  N;
     HCI_VOICE_COUNT Count;
 
@@ -106,20 +106,44 @@ static void TestVoiceIsTakenOutAndSentBack(void)
         Start();
         CHECK(Host(Setup, 21, Out) == 21 && memcmp(Out, Setup, 21) == 0 && mW.SetupPending);
         CHECK(Chip(VoiceUp, 20, Piece, Out) == 20 && memcmp(Out, VoiceUp, 20) == 0);
-        CHECK(mW.Up && mW.Handle == 0x107 && mW.AirMode == 2 && !mW.SetupPending);
+        CHECK(mW.Up && mW.Handle == 0x107 && mW.AirMode == 2 && !mW.SetupPending && HciTakeVoice(&mW, P) == 0);
         N = Voice(In, 60, -1000);
         memcpy(In + N, (unsigned char[]){ 4, 0x13, 1, 0 }, 4);
         CHECK(Chip(In, N + 4, Piece, Out) == 4 && Out[0] == 4 && Out[3] == 0);
         CHECK(mW.Voice.Received == 1 && mW.Voice.ReceivedBytes == 60 && mW.Voice.Damaged == 1 && mW.Voice.Peak == 1000);
-        CHECK(HciNextVoice(&mW, P) == 64 && P[0] == 3 && P[1] == 7 && P[2] == 1 && P[3] == 60);
-        CHECK((short)(P[4] | P[5] << 8) == -500 && (short)(P[62] | P[63] << 8) == -500);
+        CHECK(HciNextVoice(&mW, P) == 0);           // nothing goes back by itself
+        CHECK(HciTakeVoice(&mW, P) == 64 && P[0] == 3 && P[1] == 7 && P[2] == 1 && P[3] == 60);
+        CHECK(memcmp(P + HCI_VOICE_HEAD_BYTES, In + HCI_VOICE_HEAD_BYTES, 60) == 0 && HciTakeVoice(&mW, P) == 0);
+        CHECK(HciQueueVoice(&mW, P, 64) && HciNextVoice(&mW, Out) == 64 && memcmp(Out, P, 64) == 0);
         CHECK(!HciVoiceIsPartlySent(&mW) && HciNextVoice(&mW, P) == 0);
         CHECK(!HciTakeVoiceCount(&mW, &Count));
-        CHECK(Chip(VoiceDown, 7, Piece, Out) == 7 && !mW.Up && !mW.ForcePath);
+        CHECK(Chip(VoiceDown, 7, Piece, Out) == 7 && !mW.Up);
         CHECK(HciTakeVoiceCount(&mW, &Count) && Count.Received == 1 && Count.Sent == 1 && Count.Dropped == 0);
         CHECK(!HciTakeVoiceCount(&mW, &Count));
         CHECK(Chip(In, N, Piece, Out) == N);        // no link: not ours
     }
+}
+
+static void TestVoiceThatNobodyTakes(void)
+{
+    unsigned char In[200], Out[200], P[HCI_PACKET_MAX];
+    unsigned int  N;
+
+    Start();
+    (void)Chip(VoiceUp, 20, 20, Out);
+    for (int I = 0; I < 10; I++) {
+        N = Voice(In, 60, I);
+        CHECK(Chip(In, N, 64, Out) == 0);
+    }
+    CHECK(mW.Voice.Received == 10 && mW.Voice.Dropped == 2);
+    for (int I = 0; I < 8; I++) CHECK(HciTakeVoice(&mW, P) == 64 && P[4] == I);        // in order
+    (void)Chip(In, N, 64, Out);
+    (void)Chip(VoiceDown, 7, 7, Out);
+    CHECK(HciTakeVoice(&mW, P) == 0);               // the end of the link clears the rest
+    (void)Chip(VoiceUp, 20, 20, Out);
+    (void)Chip(In, N, 64, Out);
+    HciReset(&mW);
+    CHECK(HciTakeVoice(&mW, P) == 0);
 }
 
 static void TestLongVoiceIsSentInPiecesBetweenPackets(void)
@@ -152,35 +176,25 @@ static void TestSleepIsHiddenDuringVoice(void)
     CHECK(Host((unsigned char[]){ 0xFD }, 1, Out) == 1 && Out[0] == 0xFD);
 }
 
-static void TestSecondLinkIsForcedToTheSerialPort(void)
+static void TestVoiceIsSentToTheSerialPort(void)
 {
-    static const unsigned char New[63] = {
-        1, 0x3D, 4, 59, 0x05, 0, 0x40, 0x1F, 0, 0, 0x40, 0x1F, 0, 0, 2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 60, 0, 60, 0,
-        0x80, 0x3E, 0, 0, 0x80, 0x3E, 0, 0, 4, 0, 0, 0, 0, 4, 0, 0, 0, 0, 16, 0, 16, 0, 2, 2, 0, 0, 0, 0, 0, 0,
-        0x0A, 0, 0xC8, 3, 1 };
-    unsigned char Status[7] = { 4, 0x0F, 4, 0, 1, 0x3D, 4 }, Failed[20], Theirs[63], Out[80];
+    // What Windows sent on the phone: path 1 is the audio hardware, path 0 the serial port.
+    static const unsigned char Theirs[63] = {
+        1, 0x3D, 4, 59, 1, 0, 0x40, 0x1F, 0, 0, 0x40, 0x1F, 0, 0, 2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 60, 0, 60, 0,
+        0x80, 0x3E, 0, 0, 0x80, 0x3E, 0, 0, 4, 0, 0, 0, 0, 4, 0, 0, 0, 0, 16, 0, 16, 0, 2, 2, 0, 0, 1, 1, 16, 16,
+        0x0C, 0, 0x80, 3, 2 };
+    unsigned char Ours[63], Out[80], Refused[20];
     HCI_RECORD    R;
 
+    memcpy(Ours, Theirs, 63);
+    Ours[54] = Ours[55] = Ours[56] = Ours[57] = 0;
     Start();
-    (void)Host(Setup, 21, Out);
-    (void)Chip(VoiceUp, 20, 20, Out);
-    (void)Chip(VoiceDown, 7, 7, Out);
-    CHECK(mW.ForcePath);                            // no voice came
-    while (HciTakeRecord(&mW, &R)) {
-        CHECK(R.Data[1] != 0x2C || (R.FromChip && R.Length == 20 && memcmp(R.Data + 6, "\0\0\0\0\0\0", 6) == 0));
-    }
-    CHECK(Host(Setup, 21, Out) == 63 && memcmp(Out, New, 63) == 0);
-    CHECK(HciTakeRecord(&mW, &R) && R.Data[1] == 0x28 && HciTakeRecord(&mW, &R) && R.Data[1] == 0x3D);
-    CHECK(Chip(Status, 7, 1, Out) == 7 && Out[5] == 0x28 && Out[6] == 4 && Out[3] == 0);
-    CHECK(Chip(Status, 7, 1, Out) == 7 && Out[5] == 0x3D);                  // only once
-    memcpy(Theirs, New, 63);
-    Theirs[36] = 2; Theirs[54] = Theirs[55] = 1;
-    CHECK(Host(Theirs, 63, Out) == 63 && memcmp(Out, New, 63) == 0);
-    memcpy(Failed, VoiceUp, 20);
-    Failed[3] = 0x0D;
-    for (int I = 0; I < 3; I++) { CHECK(mW.ForcePath); (void)Chip(Failed, 20, 20, Out); }
-    CHECK(!mW.ForcePath && !mW.Up);
-    CHECK(Host(Theirs, 63, Out) == 63 && memcmp(Out, Theirs, 63) == 0);
+    CHECK(Host(Theirs, 63, Out) == 63 && memcmp(Out, Ours, 63) == 0 && mW.SetupPending);
+    CHECK(HciTakeRecord(&mW, &R) && R.Data[54] == 1 && HciTakeRecord(&mW, &R) && R.Data[54] == 0);
+    memcpy(Refused, VoiceUp, 20);
+    Refused[3] = 0x0D;
+    CHECK(Chip(Refused, 20, 20, Out) == 20 && !mW.Up && !mW.SetupPending);
+    CHECK(HciTakeRecord(&mW, &R) && R.FromChip && R.Length == 20 && memcmp(R.Data + 6, "\0\0\0\0\0\0", 6) == 0);
 }
 
 static void TestRecordsHideAddressesAndVendorData(void)
@@ -204,10 +218,11 @@ int main(void)
 {
     TestOrdinaryTrafficIsUntouched();
     TestNonsensePassesUntilReset();
-    TestVoiceIsTakenOutAndSentBack();
+    TestVoiceIsTakenOut();
+    TestVoiceThatNobodyTakes();
     TestLongVoiceIsSentInPiecesBetweenPackets();
     TestSleepIsHiddenDuringVoice();
-    TestSecondLinkIsForcedToTheSerialPort();
+    TestVoiceIsSentToTheSerialPort();
     TestRecordsHideAddressesAndVendorData();
     printf("%d checks, %s\n", mChecks, mFailed ? "FAILED" : "ok");
     return mFailed;

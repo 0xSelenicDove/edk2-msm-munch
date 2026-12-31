@@ -3,13 +3,14 @@
 #include "sound.h"
 #include "guard.h"
 #include "hardware.h"
+#include "headset.h"
 #include "playback.h"
 #include "recording.h"
 #include "../munchuart/filelog.h"
 
 static bool mOpen;
 
-static NTSTATUS Start(void)
+static NTSTATUS Start(PDRIVER_OBJECT Driver)
 {
     NTSTATUS Status;
 
@@ -21,10 +22,13 @@ static NTSTATUS Start(void)
     if (NT_SUCCESS(Status)) {
         Status = RecordingOpen();
     }
+    if (NT_SUCCESS(Status)) {
+        Status = HeadsetOpen(Driver);
+    }
     return Status;
 }
 
-NTSTATUS SoundOpen(void)
+NTSTATUS SoundOpen(PDRIVER_OBJECT Driver)
 {
     NTSTATUS Status;
 
@@ -37,7 +41,7 @@ NTSTATUS SoundOpen(void)
     }
     GuardArm();
     mOpen = true;
-    Status = Start();
+    Status = Start(Driver);
     if (!NT_SUCCESS(Status)) {
         SoundClose();
     }
@@ -50,6 +54,7 @@ void SoundClose(void)
     if (mOpen) {
         PlaybackClose();
         RecordingClose();
+        HeadsetClose();
         HardwareOff();
         mOpen = false;
     }
@@ -62,6 +67,7 @@ void SoundPower(bool On)
     }
     PlaybackPower(On);
     RecordingPower(On);
+    HeadsetPower(On);
     if (!On) {
         HardwareOff();
     }

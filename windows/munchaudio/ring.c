@@ -2,7 +2,7 @@
 /* ring - see ring.h */
 #include "ring.h"
 
-#define BLOCK_BYTES  (RING_BLOCK_FRAMES * PLAY_FRAME_BYTES)
+const PLAY_FORMAT RingBuiltInFormat = { PLAY_RATE, PLAY_CHANNELS, RING_BLOCK_FRAMES };
 
 static ULONG64 Now(void)
 {
@@ -11,9 +11,10 @@ static ULONG64 Now(void)
     return KeQueryInterruptTimePrecise(&Counter);
 }
 
-void RingInit(RING *Ring)
+void RingInit(RING *Ring, const PLAY_FORMAT *Format)
 {
     RtlZeroMemory(Ring, sizeof(*Ring));
+    Ring->Format = Format;
     KeInitializeSpinLock(&Ring->Lock);
 }
 
@@ -68,7 +69,8 @@ ULONG RingPosition(RING *Ring)
 
     KeAcquireSpinLock(&Ring->Lock, &Irql);
     // Paused: everything that was moved has been heard.
-    Position = Ring->Samples != NULL ? PlayPosition(Ring->Moved, BLOCK_BYTES, Now() - Ring->MovedTime) : Ring->Moved;
+    Position = Ring->Samples != NULL ? PlayPosition(Ring->Moved, Ring->Format, Now() - Ring->MovedTime)
+                                     : Ring->Moved;
     Offset = Ring->Size != 0 ? (ULONG)(Position % Ring->Size) : 0;
     KeReleaseSpinLock(&Ring->Lock, Irql);
     return Offset;
@@ -78,11 +80,11 @@ ULONG RingPosition(RING *Ring)
 static void Move(RING *Ring, uint32_t Offset, uint32_t Count)
 {
     Ring->Offset = Offset;
-    Ring->Moved += (ULONG64)Count * PLAY_FRAME_BYTES;
+    Ring->Moved += (ULONG64)Count * PlayFrameBytes(Ring->Format);
     Ring->MovedTime = Now();
 }
 
-bool RingFetch(RING *Ring, int16_t *Stereo, uint32_t Count, PLAY_VOLUME *Volume)
+bool RingFetch(RING *Ring, int16_t *Samples, uint32_t Count, PLAY_VOLUME *Volume)
 {
     KIRQL Irql;
     bool  Attached;
@@ -90,7 +92,8 @@ bool RingFetch(RING *Ring, int16_t *Stereo, uint32_t Count, PLAY_VOLUME *Volume)
     KeAcquireSpinLock(&Ring->Lock, &Irql);
     Attached = Ring->Samples != NULL;
     if (Attached) {
-        Move(Ring, PlayCopy(Stereo, Count, Ring->Samples, Ring->Size, Ring->Offset, Volume), Count);
+        Move(Ring, PlayCopy(Samples, Count, Ring->Samples, Ring->Size, Ring->Offset, Volume,
+                            Ring->Format->Channels), Count);
     }
     KeReleaseSpinLock(&Ring->Lock, Irql);
     return Attached;
@@ -104,7 +107,7 @@ bool RingStore(RING *Ring, const int16_t *Mono, uint32_t Count)
     KeAcquireSpinLock(&Ring->Lock, &Irql);
     Attached = Ring->Samples != NULL;
     if (Attached) {
-        Move(Ring, PlayStore(Ring->Samples, Ring->Size, Ring->Offset, Mono, Count), Count);
+        Move(Ring, PlayStore(Ring->Samples, Ring->Size, Ring->Offset, Mono, Count, Ring->Format->Channels), Count);
     }
     KeReleaseSpinLock(&Ring->Lock, Irql);
     return Attached;

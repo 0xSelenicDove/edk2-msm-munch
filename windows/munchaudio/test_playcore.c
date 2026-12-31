@@ -10,6 +10,8 @@
 #define SIZE    (FRAMES * PLAY_FRAME_BYTES)
 
 static int16_t mRing[2 * FRAMES];
+static const PLAY_FORMAT Stereo = { 48000, 2, 480 };
+static const PLAY_FORMAT Headset = { 8000, 1, 60 };
 
 static void TestGain(void)
 {
@@ -37,13 +39,13 @@ static void TestCopy(void)
     mRing[0] = INT16_MIN;
     mRing[1] = INT16_MAX;
     for (uint32_t Round = 0; Round < 100; Round++) {                    // 480 does not divide 1000: every way to wrap
-        uint32_t Next = PlayCopy(Out, 480, mRing, SIZE, Offset, &Full);
+        uint32_t Next = PlayCopy(Out, 480, mRing, SIZE, Offset, &Full, 2);
 
         for (uint32_t I = 0; I < 2 * 480; I++) assert(Out[I] == mRing[(Offset / 2 + I) % (2 * FRAMES)]);
         assert(Next == (Offset + 1920) % SIZE);
         Offset = Next;
     }
-    assert(PlayCopy(Out, 480, mRing, SIZE, 0, &Left) == 1920);
+    assert(PlayCopy(Out, 480, mRing, SIZE, 0, &Left, 2) == 1920);
     for (uint32_t I = 0; I < 480; I++) assert(Out[2 * I] == mRing[2 * I] / 2 && Out[2 * I + 1] == 0);
 }
 
@@ -53,7 +55,7 @@ static void TestRamp(void)
     int16_t     Out[2 * 480];
 
     for (uint32_t I = 0; I < 2 * FRAMES; I++) mRing[I] = 32000;
-    (void)PlayCopy(Out, 480, mRing, SIZE, 0, &Volume);
+    (void)PlayCopy(Out, 480, mRing, SIZE, 0, &Volume, 2);
     for (uint32_t I = 1; I < 480; I++) {
         assert(Out[2 * I] >= Out[2 * I - 2] && Out[2 * I] - Out[2 * I - 2] <= 70);
         assert(Out[2 * I + 1] <= Out[2 * I - 1] && Out[2 * I - 1] - Out[2 * I + 1] <= 70);
@@ -68,7 +70,7 @@ static void TestStore(void)
 
     for (uint32_t I = 0; I < 480; I++) Mono[I] = (int16_t)(I * 7U - 900U);
     for (uint32_t Round = 0; Round < 100; Round++) {
-        uint32_t Next = PlayStore(mRing, SIZE, Offset, Mono, 480);
+        uint32_t Next = PlayStore(mRing, SIZE, Offset, Mono, 480, 2);
 
         for (uint32_t I = 0; I < 480; I++) {
             uint32_t Frame = (Offset / 4 + I) % FRAMES;
@@ -87,19 +89,38 @@ static void TestPosition(void)
 {
     uint64_t Last = 0;
 
-    assert(PlayPosition(0, 1920, 0) == 0 && PlayPosition(0, 1920, 99999999) == 0);
-    assert(PlayPosition(1920, 1920, 0) == 0 && PlayPosition(1920, 1920, 50000) == 960);
-    assert(PlayPosition(1920, 1920, 100000) == 1920 && PlayPosition(1920, 1920, UINT64_MAX) == 1920);
+    assert(PlayPosition(0, &Stereo, 0) == 0 && PlayPosition(0, &Stereo, 99999999) == 0);
+    assert(PlayPosition(1920, &Stereo, 0) == 0 && PlayPosition(1920, &Stereo, 50000) == 960);
+    assert(PlayPosition(1920, &Stereo, 100000) == 1920 && PlayPosition(1920, &Stereo, UINT64_MAX) == 1920);
     for (uint32_t Block = 1; Block < 50; Block++) {                     // blocks come 3 ms early or late
         uint64_t Length = Block % 2 ? 70000 : 130000;
 
         for (uint64_t Elapsed = 0; Elapsed < Length; Elapsed += 1000) {
-            uint64_t Now = PlayPosition(1920ULL * Block, 1920, Elapsed);
+            uint64_t Now = PlayPosition(1920ULL * Block, &Stereo, Elapsed);
 
             assert(Now >= Last && Now <= 1920ULL * Block && Now % 4 == 0);
             Last = Now;
         }
     }
+}
+
+static void TestHeadset(void)
+{
+    PLAY_VOLUME Full = { { PLAY_FULL, PLAY_FULL }, { PLAY_FULL, PLAY_FULL } };
+    int16_t     Ring[640], In[60], Out[60];
+    uint32_t    Offset = 0, Next;
+
+    assert(PlayFrameBytes(&Stereo) == 4 && PlayFrameBytes(&Headset) == 2);
+    for (uint32_t Round = 0; Round < 100; Round++) {                    // 60 does not divide 640
+        for (uint32_t I = 0; I < 60; I++) In[I] = (int16_t)(Round * 60 + I);
+        Next = PlayStore(Ring, sizeof(Ring), Offset, In, 60, 1);
+        assert(Next == (Offset + 120) % sizeof(Ring) && PlayCopy(Out, 60, Ring, sizeof(Ring), Offset, &Full, 1) == Next);
+        assert(memcmp(In, Out, sizeof(In)) == 0);
+        Offset = Next;
+    }
+    assert(PlayPosition(0, &Headset, 99999) == 0 && PlayPosition(120, &Headset, 0) == 0);
+    assert(PlayPosition(240, &Headset, 37500) == 180 && PlayPosition(240, &Headset, 75000) == 240);
+    assert(PlayPosition(240, &Headset, UINT64_MAX) == 240);
 }
 
 int main(void)
@@ -109,6 +130,7 @@ int main(void)
     TestRamp();
     TestStore();
     TestPosition();
+    TestHeadset();
     puts("playcore: ok");
     return 0;
 }

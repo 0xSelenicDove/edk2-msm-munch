@@ -26,10 +26,8 @@
 #define VENDOR_GROUP          0x3FU
 #define VENDOR_DOWNLOAD       0xFC00U
 
-#define SETUP_BYTES           21U                   // with type byte and header
-#define SETUP_NEW_BYTES       63U
+#define SETUP_NEW_BYTES       63U                   // with type byte and header
 #define COMMAND_HEAD_BYTES    4U
-#define VOICE_HEAD_BYTES      4U
 #define VOICE_UP_BYTES        20U
 #define DISCONNECTED_BYTES    7U
 #define ADDRESS_BYTES         6U
@@ -37,8 +35,6 @@
 #define DAMAGED_MASK          0x30U                 // in the upper byte of the handle
 #define AIR_CVSD              2U
 #define AIR_TRANSPARENT       3U
-#define VOICE_SETTING_AIR     3U
-#define MAX_FORCE_FAILURES    3
 
 static unsigned int Get16(const unsigned char *Data)
 {
@@ -195,65 +191,80 @@ int HciTakeVoiceCount(HCI_WATCH *W, HCI_VOICE_COUNT *Count)
     return 1;
 }
 
-/* --- voice to the chip --- */
+/* --- voice queues --- */
+
+static unsigned char *QueueTail(HCI_QUEUE *Q)
+{
+    return Q->Data[Q->Tail % HCI_VOICE_PACKETS];
+}
+
+static int Enqueue(HCI_QUEUE *Q, const unsigned char *Packet, unsigned int Length)
+{
+    if (Q->Head - Q->Tail == HCI_VOICE_PACKETS) {
+        return 0;
+    }
+    Copy(Q->Data[Q->Head % HCI_VOICE_PACKETS], Packet, Length);
+    Q->Head++;
+    return 1;
+}
+
+unsigned int HciTakeVoice(HCI_WATCH *W, unsigned char *Packet)
+{
+    const unsigned char *Tail = QueueTail(&W->Heard);
+    unsigned int         Length;
+
+    if (W->Heard.Head == W->Heard.Tail) {
+        return 0;
+    }
+    Length = PacketBytes(Tail);
+    Copy(Packet, Tail, Length);
+    W->Heard.Tail++;
+    return Length;
+}
 
 int HciQueueVoice(HCI_WATCH *W, const unsigned char *Packet, unsigned int Length)
 {
-    if (!W->Up || Length > HCI_PACKET_MAX || W->QueueHead - W->QueueTail == HCI_VOICE_PACKETS) {
+    if (!W->Up || Length > HCI_PACKET_MAX || !Enqueue(&W->Reply, Packet, Length)) {
         W->Voice.Dropped++;
         return 0;
     }
-    Copy(W->Queue[W->QueueHead % HCI_VOICE_PACKETS], Packet, Length);
-    W->QueueHead++;
     return 1;
 }
 
 int HciVoiceIsPartlySent(const HCI_WATCH *W)
 {
-    return W->QueueOffset != 0;
+    return W->ReplyOffset != 0;
 }
 
 unsigned int HciNextVoice(HCI_WATCH *W, unsigned char *Out)
 {
-    const unsigned char *Packet = W->Queue[W->QueueTail % HCI_VOICE_PACKETS];
+    const unsigned char *Packet = QueueTail(&W->Reply);
     unsigned int         Left;
 
-    if (W->QueueHead == W->QueueTail || W->FromHost.Count != 0 || W->FromHost.Lost) {
+    if (W->Reply.Head == W->Reply.Tail || W->FromHost.Count != 0 || W->FromHost.Lost) {
         return 0;
     }
-    Left = PacketBytes(Packet) - W->QueueOffset;
+    Left = PacketBytes(Packet) - W->ReplyOffset;
     if (Left > HCI_CHUNK_BYTES) {
-        Copy(Out, Packet + W->QueueOffset, HCI_CHUNK_BYTES);
-        W->QueueOffset += HCI_CHUNK_BYTES;
+        Copy(Out, Packet + W->ReplyOffset, HCI_CHUNK_BYTES);
+        W->ReplyOffset += HCI_CHUNK_BYTES;
         return HCI_CHUNK_BYTES;
     }
-    Copy(Out, Packet + W->QueueOffset, Left);
-    W->QueueOffset = 0;
-    W->QueueTail++;
+    Copy(Out, Packet + W->ReplyOffset, Left);
+    W->ReplyOffset = 0;
+    W->Reply.Tail++;
     W->Voice.Sent++;
     return Left;
 }
 
 // A packet that is partly out must be finished.
-static void EmptyQueue(HCI_WATCH *W)
+static void EmptyQueues(HCI_WATCH *W)
 {
-    W->QueueHead = W->QueueTail + (W->QueueOffset != 0 ? 1U : 0U);
+    W->Heard.Tail = W->Heard.Head;
+    W->Reply.Head = W->Reply.Tail + (W->ReplyOffset != 0 ? 1U : 0U);
 }
 
 /* --- from the chip --- */
-
-// Returns the sound at half its volume to the headset, so that its wearer can hear that both directions work.
-static void SendBack(HCI_WATCH *W, unsigned char *Packet)
-{
-    unsigned int Length = PacketBytes(Packet);
-    unsigned int I;
-
-    Packet[2] &= 0x0F;                              // the chip's comment on the data
-    for (I = VOICE_HEAD_BYTES; I + 1 < Length; I += 2) {
-        Put16(Packet + I, (unsigned int)((short)Get16(Packet + I) / 2));
-    }
-    (void)HciQueueVoice(W, Packet, Length);
-}
 
 static void VoiceReceived(HCI_WATCH *W, unsigned char *Packet)
 {
@@ -261,16 +272,17 @@ static void VoiceReceived(HCI_WATCH *W, unsigned char *Packet)
     unsigned int I;
 
     W->Voice.Received++;
-    W->Voice.ReceivedBytes += Length - VOICE_HEAD_BYTES;
+    W->Voice.ReceivedBytes += Length - HCI_VOICE_HEAD_BYTES;
     W->Voice.Damaged += (Packet[2] & DAMAGED_MASK) != 0 ? 1U : 0U;
-    for (I = VOICE_HEAD_BYTES; I + 1 < Length; I += 2) {
+    for (I = HCI_VOICE_HEAD_BYTES; I + 1 < Length; I += 2) {
         int          Sample = (short)Get16(Packet + I);
         unsigned int Distance = (unsigned int)(Sample < 0 ? -Sample : Sample);
 
         W->Voice.Peak = Distance > W->Voice.Peak ? Distance : W->Voice.Peak;
     }
     if (W->AirMode == AIR_CVSD && (Get16(Packet + 1) & HANDLE_MASK) == W->Handle) {
-        SendBack(W, Packet);
+        Packet[2] &= HANDLE_MASK >> 8;              // without the chip's comment on the data
+        W->Voice.Dropped += Enqueue(&W->Heard, Packet, Length) ? 0U : 1U;
     }
 }
 
@@ -281,10 +293,6 @@ static void VoiceUp(HCI_WATCH *W, const unsigned char *Packet)
     Record(W, 1, Packet, HCI_RECORD_BYTES, 6);
     W->SetupPending = 0;
     if (Packet[3] != 0) {
-        W->ForceFailures += W->ForcePath ? 1 : 0;
-        if (W->ForceFailures == MAX_FORCE_FAILURES) {
-            W->ForcePath = 0;
-        }
         return;
     }
     W->Up = 1;
@@ -292,17 +300,13 @@ static void VoiceUp(HCI_WATCH *W, const unsigned char *Packet)
     W->AirMode = Packet[VOICE_UP_BYTES - 1];
     W->Voice = Zero;
     W->VoiceEnded = 0;
-    W->ForceFailures = 0;
 }
 
 static void VoiceDown(HCI_WATCH *W)
 {
     W->Up = 0;
     W->VoiceEnded = 1;
-    EmptyQueue(W);
-    if (W->Voice.Received == 0) {
-        W->ForcePath = !W->ForcePath;               // the sound went elsewhere: try the other way next time
-    }
+    EmptyQueues(W);
 }
 
 static void EventReceived(HCI_WATCH *W, const unsigned char *Packet)
@@ -324,31 +328,17 @@ static void EventReceived(HCI_WATCH *W, const unsigned char *Packet)
     }
 }
 
-// Windows sent the old setup command and must not see an answer to the new one.
-static unsigned char HideOpcode(HCI_WATCH *W, unsigned char Byte)
-{
-    const HCI_FRAMES *F = &W->FromChip;
-
-    if (W->HideOpcode && F->Count == 6 && F->Data[0] == TYPE_EVENT && F->Data[1] == EVENT_STATUS &&
-        Byte == (COMMAND_SETUP_NEW & 0xFFU)) {
-        W->HideOpcode = 0;
-        return COMMAND_SETUP & 0xFFU;
-    }
-    return Byte;
-}
-
 // Returns 1 if the byte is for Windows.
-static int FromChip(HCI_WATCH *W, unsigned char *Byte)
+static int FromChip(HCI_WATCH *W, unsigned char Byte)
 {
     HCI_FRAMES *F = &W->FromChip;
     int         Ends;
     int         Taking;
 
     if (F->Count == 0 && !F->Lost) {
-        W->Taking = W->Up && *Byte == TYPE_VOICE;
+        W->Taking = W->Up && Byte == TYPE_VOICE;
     }
-    Ends = Put(F, *Byte);
-    *Byte = HideOpcode(W, *Byte);
+    Ends = Put(F, Byte);
     Taking = W->Taking;
     if (Ends) {
         W->Taking = 0;
@@ -369,7 +359,7 @@ unsigned int HciFilterReceived(HCI_WATCH *W, UART_RING *Ring, unsigned int Added
     for (; From != Ring->Head; From++) {
         unsigned char Byte = Ring->Data[From % UART_RING_SIZE];
 
-        if (FromChip(W, &Byte)) {
+        if (FromChip(W, Byte)) {
             Ring->Data[To % UART_RING_SIZE] = Byte;
             To++;
         }
@@ -405,29 +395,9 @@ static void DescribeHostSide(unsigned char *Tail, unsigned int Air)
     // Left at 0: position of the highest bit (24), path = the serial port (26), transport unit (28).
 }
 
-static void ConvertSetup(const unsigned char *Old, unsigned char *New)
+static int IsNewSetup(const unsigned char *In, unsigned int Length)
 {
-    unsigned int Air = Old[16] & VOICE_SETTING_AIR;
-
-    Air = Air == 0 ? AIR_CVSD : Air;
-    Clear(New, SETUP_NEW_BYTES);
-    New[0] = TYPE_COMMAND;
-    Put16(New + 1, COMMAND_SETUP_NEW);
-    New[3] = SETUP_NEW_BYTES - COMMAND_HEAD_BYTES;
-    Copy(New + 4, Old + 4, 10);                     // handle, bandwidths
-    PutCoding(New + 14, Air);
-    PutCoding(New + 19, Air);
-    Put16(New + 24, 60);
-    Put16(New + 26, 60);
-    DescribeHostSide(New + 28, Air);
-    Copy(New + 58, Old + 14, 2);                    // latency
-    Copy(New + 60, Old + 19, 2);                    // packet types
-    New[62] = Old[18];                              // retransmission
-}
-
-static int IsWholeCommand(const unsigned char *In, unsigned int Length, unsigned int Opcode, unsigned int Bytes)
-{
-    return Length >= Bytes && In[0] == TYPE_COMMAND && Get16(In + 1) == Opcode && PacketBytes(In) == Bytes;
+    return Length == SETUP_NEW_BYTES && In[0] == TYPE_COMMAND && Get16(In + 1) == COMMAND_SETUP_NEW;
 }
 
 static void CommandSent(HCI_WATCH *W, const unsigned char *Packet)
@@ -438,7 +408,6 @@ static void CommandSent(HCI_WATCH *W, const unsigned char *Packet)
     if (Opcode == COMMAND_SETUP || Opcode == COMMAND_ACCEPT || Opcode == COMMAND_SETUP_NEW ||
         Opcode == COMMAND_ACCEPT_NEW) {
         W->SetupPending = 1;
-        W->HideOpcode = 0;
     }
 }
 
@@ -464,15 +433,7 @@ unsigned int HciFromHost(HCI_WATCH *W, const unsigned char *In, unsigned int Len
     if (Ends && F->Data[0] == TYPE_COMMAND) {
         CommandSent(W, F->Data);
     }
-    if (!W->ForcePath || !Between) {
-        return Used;
-    }
-    if (IsWholeCommand(In, Used, COMMAND_SETUP, SETUP_BYTES)) {
-        ConvertSetup(In, Out);
-        *OutLength = SETUP_NEW_BYTES;
-        W->HideOpcode = 1;
-        Record(W, 0, Out, HCI_RECORD_BYTES, 0);
-    } else if (IsWholeCommand(In, Used, COMMAND_SETUP_NEW, SETUP_NEW_BYTES)) {
+    if (Between && Ends && IsNewSetup(In, Used)) {
         DescribeHostSide(Out + 28, In[14]);
         Record(W, 0, Out, HCI_RECORD_BYTES, 0);
     }
@@ -486,8 +447,6 @@ void HciReset(HCI_WATCH *W)
     W->Taking = 0;
     W->SetupPending = 0;
     W->Up = 0;
-    W->HideOpcode = 0;
-    W->QueueHead = 0;
-    W->QueueTail = 0;
-    W->QueueOffset = 0;
+    W->ReplyOffset = 0;
+    EmptyQueues(W);
 }

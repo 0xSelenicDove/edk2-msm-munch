@@ -402,7 +402,7 @@ static void LogPacket(const HCI_RECORD *Record)
 static void LogCallAudio(PDEVICE_CONTEXT C)
 {
     HCI_RECORD      Record;
-    HCI_VOICE_COUNT Voice;
+    HCI_VOICE_COUNT Voice = { 0 };
     BOOLEAN         HasRecord;
     BOOLEAN         HasVoice;
 

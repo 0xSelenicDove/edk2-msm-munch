@@ -3,7 +3,7 @@
 #include "playback.h"
 #include "adsp.h"
 #include "guard.h"
-#include "micprobe.h"
+#include "mictest.h"
 #include "playcore.h"
 #include "speakers.h"
 #include "stream.h"
@@ -345,7 +345,7 @@ NTSTATUS PlaybackOpen(void)
     Status = HardwareOn() ? STATUS_SUCCESS : STATUS_DEVICE_HARDWARE_ERROR;
     if (NT_SUCCESS(Status)) {
         if (GuardTakeMicTest()) {
-            MicProbe();                         // here, because the thread does not use the audio processor yet
+            MicTest();                          // here, because the thread does not use the audio processor yet
         }
         Status = StartThread();
     }

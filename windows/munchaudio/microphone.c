@@ -1,14 +1,16 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 /*
- * micprobe - see micprobe.h
+ * microphone - see microphone.h
  *
- * Way to the chip: audio processor (power, clocks) -> VA macro (sample clock) -> TX macro -> SoundWire master -> chip.
+ * Power and clocks: audio processor -> VA macro (sample clock) -> TX macro -> SoundWire master -> chip.
+ * Sound: microphone -> chip (ADC1) -> SoundWire -> TX macro (decimator 0) -> audio processor.
  * Registers and order of the steps: Linux lpass-va-macro.c, lpass-tx-macro.c, soundwire/qcom.c.
  * The macros' registers may only be touched while the audio processor gives them power and clocks.
  */
-#include "micprobe.h"
+#include "microphone.h"
 #include "adsp.h"
 #include "afecore.h"
+#include "micchip.h"
 #include "swrcore.h"
 #include "../munchuart/filelog.h"
 
@@ -33,6 +35,30 @@
 #define VA_TOP            0x80U
 #define VA_BROADCAST      2U
 #define TX_FREQUENCY      0x90U
+// Decimator 0: the chip's samples of one bit become 48 kHz, 16 bit.
+#define TX_CHIP_CLOCK0    0xD0U
+#define TX_CHIP_CLOCK1    0xD4U
+#define TX_SOURCE         0x100U
+#define SOURCE_MASK       0xFU
+#define SOURCE_ADC1       1U
+#define TX_SOURCE_KIND    0x104U
+#define SOURCE_FROM_BUS   1U
+#define TX_PATH           0x400U
+#define PATH_RATE         0xFU
+#define PATH_48_KHZ       4U
+#define PATH_MUTE         (1U << 4)
+#define PATH_CLOCK        (1U << 5)
+#define TX_PATH_FILTER    0x404U                // high-pass filter: bits 6:5, 0 is 4 Hz, 2 is 150 Hz
+#define FILTER_MASK       (3U << 5)
+#define FILTER_150_HZ     (2U << 5)
+#define TX_PATH_VOLUME    0x40CU                // 0 dB is 0
+#define TX_FILTER_GATE    0x418U
+#define GATE_MASK         3U
+#define GATE_CHANGE       2U
+#define GATE_OPEN         1U
+#define TX_PATH_LAST      0x42CU
+#define FILTER_START_MS   6U
+#define SETTLE_MS         300U
 #define CORE_HZ           19200000U
 #define CHIP_ID           0x3401U
 #define CHIP_ID_COUNT     4U
@@ -54,6 +80,8 @@ static ULONG           mClocksOn;
 static ULONG           mOldPins[BUS_PINS];
 static ULONG           mOldResetConfig;
 static ULONG           mOldResetOutput;
+static bool            mSwitchedOn;             // macros and pins
+static bool            mPortOn;
 
 static uint32_t BusRead(void *Context, uint32_t Offset)
 {
@@ -124,13 +152,19 @@ static bool Map(void)
     return mTx != NULL && mVa != NULL && mBus != NULL && mPins != NULL && mReset != NULL;
 }
 
+static void Release(volatile UCHAR **Registers, SIZE_T Size)
+{
+    Unmap(*Registers, Size);
+    *Registers = NULL;
+}
+
 static void UnmapAll(void)
 {
-    Unmap(mTx, PAGE);
-    Unmap(mVa, PAGE);
-    Unmap(mBus, SWR_REGISTERS);
-    Unmap(mPins, BUS_PINS * PAGE);
-    Unmap(mReset, PAGE);
+    Release(&mTx, PAGE);
+    Release(&mVa, PAGE);
+    Release(&mBus, SWR_REGISTERS);
+    Release(&mPins, BUS_PINS * PAGE);
+    Release(&mReset, PAGE);
 }
 
 static void MacrosOn(void)
@@ -175,10 +209,13 @@ static void PinsOn(void)
     SleepMs(RESET_MS);
 }
 
+// The reset also switches everything in the chip off.
 static void PinsOff(void)
 {
     ULONG I;
 
+    RegWrite(mReset, PIN_OUTPUT, 0);
+    SleepMs(1);
     RegWrite(mReset, PIN_OUTPUT, mOldResetOutput);
     RegWrite(mReset, PIN_CONFIG, mOldResetConfig);
     for (I = 0; I < BUS_PINS; I++) {
@@ -186,59 +223,135 @@ static void PinsOff(void)
     }
 }
 
-static void AskChip(void)
+static bool StartBus(SWR_BUS *Bus)
 {
-    SWR_BUS  Bus;
     uint32_t Version = 0;
-    uint32_t Chip;
-    ULONG    I;
-    uint8_t  Id[CHIP_ID_COUNT] = { 0 };
     bool     Ok;
 
     Change(mTx, TX_BUS_CLOCK, BUS_RESET, BUS_RESET);
     Change(mTx, TX_BUS_CLOCK, BUS_CLOCK_ON, BUS_CLOCK_ON);
     Change(mTx, TX_BUS_CLOCK, BUS_RESET, 0);
-    Ok = SwrStart(&Bus, &mBusIo, &Version);
+    Ok = SwrStart(Bus, &mBusIo, &Version);
     LogF("result: mic bus %s, version 0x%08x", Ok ? "STARTED" : "NOT STARTED", Version);
-    if (!Ok) {
-        return;
-    }
-    Chip = SwrFind(&Bus, SWR_WCD938X_TX);
-    for (I = 1; I <= SWR_MAX_DEVICES; I++) {
-        ULONG64 Address = SwrDevice(&Bus, I);
+    return Ok;
+}
 
-        if (Address != 0) {
-            LogF("mic: chip %lu has address 0x%012llx", I, Address);
-        }
-    }
+// The chip's number on the bus, 0 if it is missing.
+static uint32_t FindChip(SWR_BUS *Bus)
+{
+    uint32_t Chip = SwrFind(Bus, SWR_WCD938X_TX);
+    ULONG    I;
+    uint8_t  Id[CHIP_ID_COUNT] = { 0 };
+    bool     Ok = true;
+
     if (Chip == 0) {
         LogF("result: mic chip NOT FOUND");
-        return;
+        return 0;
     }
     for (I = 0; I < CHIP_ID_COUNT; I++) {
-        Ok = SwrReadChip(&Bus, Chip, (uint16_t)(CHIP_ID + I), &Id[I]) && Ok;
+        Ok = SwrReadChip(Bus, Chip, (uint16_t)(CHIP_ID + I), &Id[I]) && Ok;
     }
     LogF("result: mic chip FOUND as number %u, its registers %s, id %02x %02x %02x %02x", Chip,
          Ok ? "ANSWER" : "DO NOT ANSWER", Id[0], Id[1], Id[2], Id[3]);
+    return Ok ? Chip : 0;
 }
 
-void MicProbe(void)
+static bool ChipOn(void)
 {
-    LogF("mic test: start");
-    if (GetPower()) {
-        if (Map()) {
-            MacrosOn();
-            PinsOn();
-            AskChip();
-            PinsOff();
-            MacrosOff();
-        } else {
-            LogF("result: mic registers cannot be mapped");
-        }
-        UnmapAll();
-    } else {
-        LogF("result: mic NO POWER, registers not touched");
+    SWR_BUS  Bus;
+    uint32_t Chip;
+    bool     Ok;
+
+    if (!StartBus(&Bus)) {
+        return false;
     }
+    Chip = FindChip(&Bus);
+    if (Chip == 0) {
+        return false;
+    }
+    Ok = MicChipOn(&Bus, Chip);
+    LogF("result: mic chip %s", Ok ? "ON" : "DID NOT SWITCH ON");
+    if (!Ok) {
+        return false;
+    }
+    Ok = SwrConnectMic(&Bus, Chip);
+    LogF("result: mic %s to the bus, port 0x%08x", Ok ? "CONNECTED" : "NOT CONNECTED", RegRead(mBus, SWR_MIC_PORT));
+    return Ok;
+}
+
+// Muted until PathOpen.
+static void PathOn(void)
+{
+    RegWrite(mTx, TX_CHIP_CLOCK0, 0);
+    RegWrite(mTx, TX_CHIP_CLOCK1, 0);
+    Change(mTx, TX_PATH_LAST, 0x3FU, 0x0AU);
+    Change(mTx, TX_SOURCE, SOURCE_MASK, SOURCE_ADC1);
+    Change(mTx, TX_SOURCE_KIND, SOURCE_FROM_BUS, SOURCE_FROM_BUS);
+    Change(mTx, TX_PATH, PATH_RATE | PATH_MUTE, PATH_48_KHZ | PATH_MUTE);
+    Change(mTx, TX_PATH, PATH_CLOCK, PATH_CLOCK);
+    Change(mTx, TX_PATH_FILTER, FILTER_MASK, FILTER_150_HZ);
+    Change(mTx, TX_FILTER_GATE, GATE_MASK, GATE_CHANGE);
+    Change(mTx, TX_FILTER_GATE, GATE_MASK, GATE_OPEN);
+    SleepMs(FILTER_START_MS);
+    RegWrite(mTx, TX_PATH_VOLUME, 0);
+}
+
+// The fast filter has removed the offset; now down to 4 Hz.
+static void PathOpen(void)
+{
+    SleepMs(SETTLE_MS);
+    Change(mTx, TX_PATH_FILTER, FILTER_MASK, 0);
+    Change(mTx, TX_FILTER_GATE, GATE_MASK, GATE_CHANGE);
+    SleepMs(1);
+    Change(mTx, TX_FILTER_GATE, GATE_MASK, GATE_OPEN);
+    Change(mTx, TX_PATH, PATH_MUTE, 0);
+    LogF("mic: path 0x%x 0x%x, source 0x%x 0x%x", RegRead(mTx, TX_PATH), RegRead(mTx, TX_PATH_FILTER),
+         RegRead(mTx, TX_SOURCE), RegRead(mTx, TX_SOURCE_KIND));
+}
+
+static void PathOff(void)
+{
+    Change(mTx, TX_PATH, PATH_MUTE, PATH_MUTE);
+    Change(mTx, TX_PATH, PATH_CLOCK, 0);
+    Change(mTx, TX_PATH, PATH_MUTE, 0);
+}
+
+bool MicrophoneOpen(void)
+{
+    if (!GetPower()) {
+        LogF("result: mic NO POWER, registers not touched");
+        return false;
+    }
+    if (!Map()) {
+        LogF("result: mic registers cannot be mapped");
+        return false;
+    }
+    mSwitchedOn = true;
+    MacrosOn();
+    PinsOn();
+    if (!ChipOn()) {
+        return false;
+    }
+    PathOn();
+    mPortOn = AdspRequest("mic format", AfeMicFormat(), 0, NULL) && AdspRequest("mic port", AfeMicPort(true), 0, NULL);
+    if (mPortOn) {
+        PathOpen();
+    }
+    return mPortOn;
+}
+
+void MicrophoneClose(void)
+{
+    if (mPortOn) {
+        (void)AdspRequest("mic port stop", AfeMicPort(false), 0, NULL);
+        mPortOn = false;
+    }
+    if (mSwitchedOn) {
+        PathOff();
+        PinsOff();
+        MacrosOff();
+        mSwitchedOn = false;
+    }
+    UnmapAll();
     ReturnPower();
-    LogF("result: mic test FINISHED");
 }

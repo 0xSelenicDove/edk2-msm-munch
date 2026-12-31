@@ -6,6 +6,7 @@
 
 #define AFE_SERVICE         4U
 #define AFE_PORT_SPEAKERS   0x1004U             // tertiary MI2S, playback
+#define AFE_PORT_MIC        0xB037U             // TX codec DMA 3, recording
 #define AFE_SET_PORT        0x000100EFU
 #define AFE_SET_SERVICE     0x000100F3U
 #define AFE_PORT_START      0x000100E5U
@@ -29,3 +30,6 @@ APR_MESSAGE AfeClock(uint32_t Clock, uint32_t Hz, bool On);
 APR_MESSAGE AfeSpeakerClock(bool On);
 APR_MESSAGE AfeSpeakerFormat(void);
 APR_MESSAGE AfeSpeakerPort(bool Start);
+// 48 kHz, 16-bit, one channel from the TX macro.
+APR_MESSAGE AfeMicFormat(void);
+APR_MESSAGE AfeMicPort(bool Start);

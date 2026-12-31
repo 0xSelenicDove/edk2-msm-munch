@@ -27,3 +27,7 @@ uint64_t SwrDevice(const SWR_BUS *Bus, uint32_t Number);
 // Waits until the chip has a number.  0: it did not come.
 uint32_t SwrFind(const SWR_BUS *Bus, uint64_t Address);
 bool SwrReadChip(SWR_BUS *Bus, uint32_t Number, uint16_t Register, uint8_t *Value);
+bool SwrWriteChip(SWR_BUS *Bus, uint32_t Number, uint16_t Register, uint8_t Value);
+#define SWR_MIC_PORT  0x1224U                   // the port's setting in the master, for the log
+// Carries the first channel of the microphone chip's port 1 to the master's port 2.  Only once after SwrStart.
+bool SwrConnectMic(SWR_BUS *Bus, uint32_t Number);

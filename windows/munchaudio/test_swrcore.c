@@ -16,6 +16,8 @@ typedef struct {
     uint32_t Answer;
     uint32_t WrongAnswers;                      // to give before the right one
     bool     Dead;
+    uint8_t  Chip[0x10000];
+    uint32_t Switches;
 } MASTER;
 
 static uint32_t Read(void *Context, uint32_t Offset)
@@ -43,6 +45,16 @@ static void Write(void *Context, uint32_t Offset, uint32_t Value)
 
     assert(Offset < SWR_REGISTERS && Offset % 4U == 0);
     Master->Registers[Offset / 4U] = Value;
+    if (Offset == 0x300U && !Master->Dead) {
+        if (((Value >> 16) & 0xFFU) == 0xFFU) {                         // to all: change the bank
+            assert((Value >> 24) == 0xFU && ((Value & 0xFFFFU) == 0x60U || (Value & 0xFFFFU) == 0x70U));
+            Master->Registers[0x104CU / 4U] = (Value >> 4) & 1U;
+            Master->Switches++;
+        } else {
+            assert(((Value >> 20) & 0xFU) == 2U && ((Value >> 16) & 0xFU) != 0);
+            Master->Chip[Value & 0xFFFFU] = (uint8_t)(Value >> 24);
+        }
+    }
     if (Offset != 0x304U || Master->Dead) {
         return;
     }
@@ -141,12 +153,33 @@ static void TestRead(void)
     assert(!SwrReadChip(&Bus, 2U, 0x3401U, &Value));
 }
 
+static void TestConnect(void)
+{
+    MASTER   Master = NewMaster();
+    SWR_IO   Io = { &Master, Read, Write, PauseUs };
+    SWR_BUS  Bus;
+    uint32_t Version;
+
+    assert(SwrStart(&Bus, &Io, &Version));
+    assert(SwrWriteChip(&Bus, 2U, 0x3001U, 0x80U) && Master.Chip[0x3001] == 0x80U);
+    assert(SwrConnectMic(&Bus, 2U));
+    assert(Master.Switches == 2U && (Master.Registers[0x104CU / 4U] & 1U) == 0);
+    assert(Master.Registers[0x1224U / 4U] == 0x01000101U && Master.Registers[0x1264U / 4U] == 0x00000101U);
+    assert(Master.Registers[0x1234U / 4U] == 0xF1U && Master.Registers[0x105CU / 4U] == 0xFU);
+    assert(Master.Chip[0x120] == 1U && Master.Chip[0x122] == 1U && Master.Chip[0x124] == 1U);
+    assert(Master.Chip[0x130] == 0 && Master.Chip[0x132] == 1U && Master.Chip[0x134] == 1U);
+    assert(Master.Chip[0xE0] == 1U && Master.Chip[0xF0] == 1U);
+    Master.Dead = true;
+    assert(!SwrConnectMic(&Bus, 2U));
+}
+
 int main(void)
 {
     TestStart();
     TestUnknownMasterIsLeftAlone();
     TestFind();
     TestRead();
+    TestConnect();
     puts("swrcore: ok");
     return 0;
 }

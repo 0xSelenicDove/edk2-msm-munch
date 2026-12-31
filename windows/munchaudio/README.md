@@ -28,8 +28,9 @@ again. The log is `C:\Windows\Temp\munch-audio-driver.log`.
 If Windows crashes while the driver starts the hardware, the driver stays off after the restart and Device Manager shows
 code 10. `retry` instead of `install` lets it try again.
 
-`mictest` restarts the sound device and looks for the microphone chip once. It records nothing and prints the end of the
-log. This is a first step, not tried on the phone yet.
+`mictest` restarts the sound device, records five seconds with the bottom microphone into
+`C:\Windows\Temp\munch-mic-test.wav` and prints the end of the log. The recording stays on the phone. The microphone chip
+answers (2026-12-30); recording is not tried on the phone yet.
 
 - One stream, 48 kHz, 16 bit, stereo. Windows converts everything else.
 - The speakers and the memory access go off 3 seconds after the last sound. The ADSP keeps running until Windows
@@ -56,8 +57,11 @@ The log is copied next to the script as `munch-audio.log`.
 | `ampbus.c` | I2C to the amps over two pins |
 | `adsp.c` | start and stop, packets to the audio services |
 | `firmwarecalls.c`, `smc.asm` | secure firmware, power controller, supply votes |
-| `micprobe` | looks for the microphone chip on its SoundWire bus |
-| `smemcore`, `smp2pcore`, `glinkcore`, `mdtcore`, `ampcore`, `ampsetup`, `afecore`, `swrcore`, `streamcore`, `tunecore`, `smmucore`, `playcore` | logic without hardware access; `run-tests.sh` tests it |
+| `soundmemory.c` | memory that the ADSP may reach while sound runs |
+| `microphone.c`, `micchip` | the bottom microphone: chip (WCD938x), SoundWire bus, TX macro |
+| `capture.c` | sound from the ADSP to Windows memory |
+| `mictest.c` | records five seconds once |
+| `smemcore`, `smp2pcore`, `glinkcore`, `mdtcore`, `ampcore`, `ampsetup`, `afecore`, `swrcore`, `streamcore`, `wavecore`, `tunecore`, `smmucore`, `playcore` | logic without hardware access; `run-tests.sh` tests it |
 
 ## Credits
 

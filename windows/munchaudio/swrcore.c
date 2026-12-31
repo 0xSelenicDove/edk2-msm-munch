@@ -7,6 +7,7 @@
 #define CONFIG            0x0004U
 #define CONFIG_ON         3U                    // enable, interrupts as pulses
 #define INTERRUPT_CLEAR   0x0208U
+#define WRITE_COMMAND     0x0300U
 #define READ_COMMAND      0x0304U
 #define FIFO_STATUS       0x030CU
 #define FIFO_CONFIG       0x0314U
@@ -28,6 +29,28 @@
 #define POLL_US           50U
 #define FIND_POLLS        100U
 #define FIND_POLL_US      1000U
+#define SWITCH_POLLS      100U
+#define BROADCAST         0xFU                  // command number and chip number
+#define BUS_STATUS        0x104CU               // bit 0: the bank in use
+#define MIC_CHANNEL       1U
+#define SAMPLE_INTERVAL   1U                    // counted from 0
+#define OFFSET            1U
+#define WHOLE_ROW         0xF1U                 // columns 1 to 15
+
+// Settings exist twice.  The unused bank is filled, then a broadcast makes the whole bus change over at once.
+#define BANK_FRAME(Bank)       (FRAME + 0x40U * (Bank))
+#define PORT2_WORD             0x122CU
+#define PORT2_CONTROL(Bank)    (0x1224U + 0x40U * (Bank))
+#define PORT2_LANE(Bank)       (0x1228U + 0x40U * (Bank))
+#define PORT2_COLUMNS(Bank)    (0x1234U + 0x40U * (Bank))
+#define CHIP_FRAME(Bank)       (uint16_t)(0x0060U + 0x10U * (Bank))
+#define CHIP_CLOCK_HALF(Bank)  (uint16_t)(0x00E0U + 0x10U * (Bank))
+#define CHIP_PORT1(Bank, Item) (uint16_t)(0x0120U + 0x10U * (Bank) + (Item))
+#define ITEM_CHANNELS          0U
+#define ITEM_INTERVAL          2U
+#define ITEM_OFFSET            4U
+#define ITEM_OFFSET2           5U
+#define ITEM_LANE              8U
 
 static uint32_t Read(const SWR_BUS *Bus, uint32_t Offset)
 {
@@ -132,4 +155,66 @@ bool SwrReadChip(SWR_BUS *Bus, uint32_t Number, uint16_t Register, uint8_t *Valu
         }
     }
     return false;
+}
+
+static bool WaitForWrites(const SWR_BUS *Bus)
+{
+    uint32_t Poll;
+
+    for (Poll = 0; Poll < ANSWER_POLLS; Poll++) {
+        if (((Read(Bus, FIFO_STATUS) >> 8) & 0x1FU) == 0) {
+            return true;
+        }
+        Bus->Io->PauseUs(Bus->Io->Context, POLL_US);
+    }
+    return false;
+}
+
+bool SwrWriteChip(SWR_BUS *Bus, uint32_t Number, uint16_t Register, uint8_t Value)
+{
+    if (!WaitForWrites(Bus)) {
+        return false;
+    }
+    Bus->Command = Bus->Command % LAST_COMMAND + 1U;
+    Write(Bus, WRITE_COMMAND, Register | (Bus->Command << 16) | (Number << 20) | ((uint32_t)Value << 24));
+    return WaitForWrites(Bus);
+}
+
+static bool FillBank(SWR_BUS *Bus, uint32_t Number, uint32_t Bank, uint8_t Channels)
+{
+    Write(Bus, BANK_FRAME(Bank), FRAME_50_BY_16);
+    Write(Bus, PORT2_LANE(Bank), 0);
+    Write(Bus, PORT2_COLUMNS(Bank), WHOLE_ROW);
+    Write(Bus, PORT2_CONTROL(Bank), ((uint32_t)Channels << 24) | (OFFSET << 8) | SAMPLE_INTERVAL);
+    return SwrWriteChip(Bus, Number, CHIP_CLOCK_HALF(Bank), 1U) &&
+           SwrWriteChip(Bus, Number, CHIP_PORT1(Bank, ITEM_INTERVAL), SAMPLE_INTERVAL) &&
+           SwrWriteChip(Bus, Number, CHIP_PORT1(Bank, ITEM_OFFSET), OFFSET) &&
+           SwrWriteChip(Bus, Number, CHIP_PORT1(Bank, ITEM_OFFSET2), 0) &&
+           SwrWriteChip(Bus, Number, CHIP_PORT1(Bank, ITEM_LANE), 0) &&
+           SwrWriteChip(Bus, Number, CHIP_PORT1(Bank, ITEM_CHANNELS), Channels);
+}
+
+static bool SwitchBank(SWR_BUS *Bus, uint32_t Bank)
+{
+    uint32_t Poll;
+
+    if (!WaitForWrites(Bus)) {
+        return false;
+    }
+    Write(Bus, INTERRUPT_CLEAR, UINT32_MAX);
+    Write(Bus, WRITE_COMMAND, CHIP_FRAME(Bank) | (BROADCAST << 16) | (BROADCAST << 20) | (FRAME_50_BY_16 << 24));
+    for (Poll = 0; Poll < SWITCH_POLLS; Poll++) {
+        if ((Read(Bus, BUS_STATUS) & 1U) == Bank) {
+            return true;
+        }
+        Bus->Io->PauseUs(Bus->Io->Context, POLL_US);
+    }
+    return false;
+}
+
+bool SwrConnectMic(SWR_BUS *Bus, uint32_t Number)
+{
+    Write(Bus, PORT2_WORD, 0);                  // samples of one bit
+    return FillBank(Bus, Number, 1U, 0) && SwitchBank(Bus, 1U) && FillBank(Bus, Number, 0, MIC_CHANNEL) &&
+           SwitchBank(Bus, 0);
 }

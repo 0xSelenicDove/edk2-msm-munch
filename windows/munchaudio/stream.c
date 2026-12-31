@@ -6,14 +6,10 @@
  */
 #include "stream.h"
 #include "adsp.h"
-#include "smmucore.h"
+#include "soundmemory.h"
 #include "streamcore.h"
 #include "../munchuart/filelog.h"
 
-#define SMMU_BASE           0x15000000ULL
-#define ADSP_STREAM_ID      0x1801U             // the audio processor's accesses to sound buffers
-#define ADSP_STREAM_BITS    (1ULL << 32)        // selects that stream in the addresses we hand over
-#define HIGHEST_ADDRESS     0xFFFFFFFFLL        // the audio processor passes on 32 address bits
 #define BLOCKS              STREAM_BLOCKS
 #define BLOCK_BYTES         (STREAM_BLOCK_FRAMES * 4U)
 #define BLOCK_DISTANCE      PAGE_SIZE           // the audio processor wants aligned blocks
@@ -24,32 +20,14 @@
 #define POLL_MS             2U
 #define TIMER_100NS         10000U              // 1 ms; the usual 15.6 ms would eat most of the reserve
 
-static volatile UCHAR *mSmmu;
-static SMMU_PASS       mPass;
-static PUCHAR          mBuffer;
-static ULONG64         mBufferAddress;          // as the audio processor sees it
-static ULONG           mHandle;
-static ULONG           mDevice;
-static bool            mMapped;
-static bool            mDeviceOpen;
-static bool            mStreamOpen;
-static ULONG           mFree;                   // blocks that are ours, one bit each
-static ULONG           mFailed;
-
-static uint32_t SmmuRead(void *Context, uint32_t Offset)
-{
-    UNREFERENCED_PARAMETER(Context);
-    return RegRead(mSmmu, Offset);
-}
-
-static void SmmuWrite(void *Context, uint32_t Offset, uint32_t Value)
-{
-    UNREFERENCED_PARAMETER(Context);
-    RegWrite(mSmmu, Offset, Value);
-    __dsb(_ARM64_BARRIER_SY);
-}
-
-static const SMMU_IO mSmmuIo = { NULL, SmmuRead, SmmuWrite };
+static SOUND_MEMORY mMemory;
+static ULONG        mHandle;
+static ULONG        mDevice;
+static bool         mMapped;
+static bool         mDeviceOpen;
+static bool         mStreamOpen;
+static ULONG        mFree;                      // blocks that are ours, one bit each
+static ULONG        mFailed;
 
 static void BlockDone(ULONG Number, const APR_REPLY *Reply)
 {
@@ -67,43 +45,6 @@ static void BlockDone(ULONG Number, const APR_REPLY *Reply)
     mFailed++;
 }
 
-static bool OpenMemory(void)
-{
-    PHYSICAL_ADDRESS Low = { 0 };
-    PHYSICAL_ADDRESS High;
-    PHYSICAL_ADDRESS Boundary = { 0 };
-
-    if (mBuffer != NULL && mSmmu != NULL) {
-        return true;
-    }
-    High.QuadPart = HIGHEST_ADDRESS;
-    if (mBuffer == NULL) {
-        mBuffer = MmAllocateContiguousMemorySpecifyCache(BUFFER_SIZE, Low, High, Boundary, MmWriteCombined);
-    }
-    if (mSmmu == NULL) {
-        mSmmu = MapDevice(SMMU_BASE, SMMU_REGISTERS);
-    }
-    if (mBuffer == NULL || mSmmu == NULL) {
-        LogF("stream: no memory");
-        return false;
-    }
-    mBufferAddress = (ULONG64)MmGetPhysicalAddress(mBuffer).QuadPart | ADSP_STREAM_BITS;
-    return true;
-}
-
-// Only while a stream is open.  StreamStop takes it back.
-static bool AllowMemory(void)
-{
-    SMMU_PASS Pass;
-    bool      Allowed = SmmuAllow(&mSmmuIo, ADSP_STREAM_ID, &Pass);
-
-    mPass = Pass;
-    LogF("result: memory access %s, buffer 0x%llx, entry %u was 0x%08x 0x%08x, %s, bank at 0x%x",
-         Allowed ? "ALLOWED" : "not allowed", mBufferAddress, Pass.Entry, Pass.OldMatch, Pass.OldRoute,
-         Pass.Changed ? "changed" : "not changed", Pass.BankOffset);
-    return Allowed;
-}
-
 bool StreamStart(void)
 {
     static APR_REPLY Reply;
@@ -111,12 +52,10 @@ bool StreamStart(void)
     mFailed = 0;
     mFree = ALL_BLOCKS;
     AdspListen(BlockDone);
-    if (!OpenMemory() || !AllowMemory()) {
+    if (!SoundMemoryAllocate(&mMemory, BUFFER_SIZE) || !SoundMemoryAllow(&mMemory)) {
         return false;
     }
-    RtlZeroMemory(mBuffer, BUFFER_SIZE);
-    __dsb(_ARM64_BARRIER_SY);
-    mMapped = AdspRequest("stream memory", StreamMap(mBufferAddress, BUFFER_SIZE), STREAM_MAPPED, &Reply);
+    mMapped = AdspRequest("stream memory", StreamMap(mMemory.Address, BUFFER_SIZE), STREAM_MAPPED, &Reply);
     mHandle = Reply.Words[0];
     if (!mMapped) {
         return false;
@@ -133,7 +72,7 @@ bool StreamStart(void)
 
 static bool SendBlock(ULONG Block)
 {
-    APR_MESSAGE Message = StreamWrite(mBufferAddress + Block * BLOCK_DISTANCE, mHandle, BLOCK_BYTES, Block);
+    APR_MESSAGE Message = StreamWrite(mMemory.Address + Block * BLOCK_DISTANCE, mHandle, BLOCK_BYTES, Block);
 
     __dsb(_ARM64_BARRIER_SY);
     mFree &= ~(1U << Block);
@@ -144,7 +83,7 @@ static bool SendBlock(ULONG Block)
 static bool FillBlocks(STREAM_FILL *Fill, uint32_t *Position, ULONG *Next, bool *Ended)
 {
     while (!*Ended && (mFree & (1U << *Next)) != 0) {
-        uint32_t Frames = Fill((int16_t *)(mBuffer + *Next * BLOCK_DISTANCE), STREAM_BLOCK_FRAMES, *Position);
+        uint32_t Frames = Fill((int16_t *)(mMemory.Buffer + *Next * BLOCK_DISTANCE), STREAM_BLOCK_FRAMES, *Position);
 
         if (Frames == 0) {
             *Ended = true;
@@ -156,14 +95,6 @@ static bool FillBlocks(STREAM_FILL *Fill, uint32_t *Position, ULONG *Next, bool 
         }
     }
     return true;
-}
-
-static void LogFaults(void)
-{
-    SMMU_FAULT Fault = SmmuFault(&mSmmuIo, &mPass);
-
-    LogF("memory access: fault 0x%x at 0x%x%08x (0x%x), others 0x%x stream 0x%x", Fault.Status, Fault.AddressHigh,
-         Fault.AddressLow, Fault.Syndrome, Fault.GlobalStatus, Fault.GlobalStream);
 }
 
 static bool Play(STREAM_FILL *Fill, STREAM_CHECK *Check)
@@ -200,7 +131,7 @@ static bool Play(STREAM_FILL *Fill, STREAM_CHECK *Check)
     }
     LogF("result: stream %s, %u frames in %llu ms, %lu gaps, %lu failed blocks", Ok ? "PLAYED" : "stopped early",
          Position, NowMs() - Begin, Gaps, mFailed);
-    LogFaults();
+    SoundMemoryLogFaults();
     return Ok;
 }
 
@@ -229,20 +160,10 @@ void StreamStop(void)
     mDeviceOpen = false;
     mMapped = false;
     AdspListen(NULL);
-    if (mSmmu != NULL) {
-        SmmuRestore(&mSmmuIo, &mPass);
-        RtlZeroMemory(&mPass, sizeof(mPass));
-    }
+    SoundMemoryBlock();
 }
 
 void StreamFree(void)
 {
-    if (mSmmu != NULL) {
-        Unmap(mSmmu, SMMU_REGISTERS);
-        mSmmu = NULL;
-    }
-    if (mBuffer != NULL) {
-        MmFreeContiguousMemorySpecifyCache(mBuffer, BUFFER_SIZE, MmWriteCombined);
-        mBuffer = NULL;
-    }
+    SoundMemoryFree(&mMemory);
 }

@@ -37,6 +37,7 @@
     <ClCompile Include="firmwarecalls.c" />
     <ClCompile Include="platform.c" />
     <ClCompile Include="speakers.c" />
+    <ClCompile Include="soundmemory.c" />
     <ClCompile Include="stream.c" />
     <ClCompile Include="afecore.c" />
     <ClCompile Include="ampbus.c" />

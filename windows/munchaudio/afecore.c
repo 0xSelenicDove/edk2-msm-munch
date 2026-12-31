@@ -4,6 +4,7 @@
 
 #define MODULE_PORT       0x0001020CU
 #define PARAM_I2S         0x0001020DU
+#define PARAM_CODEC_DMA   0x000102B8U
 #define MODULE_CLOCK      0x0001028FU
 #define PARAM_CLOCK       0x00010290U
 #define CLOCK_TERTIARY    0x104U                // bit clock, made inside
@@ -68,10 +69,31 @@ APR_MESSAGE AfeSpeakerFormat(void)
     return Message;
 }
 
-APR_MESSAGE AfeSpeakerPort(bool Start)
+static APR_MESSAGE Port(uint32_t Number, bool Start)
 {
-    APR_MESSAGE Message = { AFE_SERVICE, 0, 0, 4U, { AFE_PORT_SPEAKERS } };
+    APR_MESSAGE Message = { AFE_SERVICE, 0, 0, 4U, { 0 } };
 
+    Message.Words[0] = Number;
     Message.Opcode = Start ? AFE_PORT_START : AFE_PORT_STOP;
     return Message;
+}
+
+APR_MESSAGE AfeSpeakerPort(bool Start)
+{
+    return Port(AFE_PORT_SPEAKERS, Start);
+}
+
+APR_MESSAGE AfeMicFormat(void)
+{
+    APR_MESSAGE Message = { AFE_SERVICE, 0, AFE_SET_PORT, ENVELOPE + PARAM_HEADER + 16U,
+        { 0, 0, 0, 0, MODULE_PORT, PARAM_CODEC_DMA, 16U, 1U, SAMPLE_RATE, SAMPLE_BITS, 0 } };
+
+    Message.Words[0] = Pair(AFE_PORT_MIC, PARAM_HEADER + 16U);
+    Message.Words[10] = Pair(1U, 1U);           // one channel, the first
+    return Message;
+}
+
+APR_MESSAGE AfeMicPort(bool Start)
+{
+    return Port(AFE_PORT_MIC, Start);
 }

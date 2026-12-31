@@ -9,12 +9,15 @@ typedef struct { uint16_t Port, Size; uint32_t Low, High, Handle, Module, Param;
                  uint32_t Version; uint16_t Bits, Line, Stereo, Sync; uint32_t Rate; uint16_t Format, Reserved2; } I2S;
 typedef struct { uint32_t Size, Low, High, Handle, Module, Param; uint16_t ParamSize, Reserved;
                  uint32_t Version, Id, Hz; uint16_t Attribute, Root; uint32_t Enable; } CLOCK;
+typedef struct { uint16_t Port, Size; uint32_t Low, High, Handle, Module, Param;
+                 uint16_t ParamSize, Reserved; uint32_t Version, Rate; uint16_t Bits, Format, Channels, Mask; } CODEC;
 #pragma pack(pop)
 
 int main(void)
 {
     const I2S   Format = { 0x1004, 32, 0, 0, 0, 0x1020C, 0x1020D, 20, 0, 1, 16, 2, 1, 1, 48000, 0, 0 };
     const CLOCK Clock = { 32, 0, 0, 0, 0x1028F, 0x10290, 20, 0, 1, 0x104, 1536000, 1, 0, 1 };
+    const CODEC Mic = { 0xB037, 28, 0, 0, 0, 0x1020C, 0x102B8, 16, 0, 1, 48000, 16, 0, 1, 1 };
     APR_MESSAGE M = AfeSpeakerFormat();
 
     assert(M.Service == 4 && M.Port == 0 && M.Opcode == 0x100EF && M.Length == sizeof(Format) && memcmp(M.Words, &Format, sizeof(Format)) == 0);
@@ -31,6 +34,10 @@ int main(void)
     M = AfeSpeakerPort(true);
     assert(M.Opcode == 0x100E5 && M.Length == 4 && M.Words[0] == 0x1004);
     assert(AfeSpeakerPort(false).Opcode == 0x100E6);
+    M = AfeMicFormat();
+    assert(M.Opcode == 0x100EF && M.Length == sizeof(Mic) && memcmp(M.Words, &Mic, sizeof(Mic)) == 0);
+    M = AfeMicPort(true);
+    assert(M.Opcode == 0x100E5 && M.Length == 4 && M.Words[0] == 0xB037);
     puts("afecore: ok");
     return 0;
 }

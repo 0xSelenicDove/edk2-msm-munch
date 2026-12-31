@@ -5,7 +5,7 @@
 # "install" also updates a driver that is already there; it does not need the folder "adsp" then.
 # If a start ended in a crash, the driver does not try again by itself. This allows another try:
 #   powershell -ExecutionPolicy Bypass -File munchaudio-setup.ps1 retry
-# Looks for the microphone chip, records nothing. The results are in C:\Windows\Temp\munch-audio-driver.log:
+# Records five seconds with the bottom microphone into C:\Windows\Temp\munch-mic-test.wav and shows the log:
 #   powershell -ExecutionPolicy Bypass -File munchaudio-setup.ps1 mictest
 param([Parameter(Mandatory)][ValidateSet('install', 'remove', 'retry', 'mictest')][string]$Action)
 
@@ -45,7 +45,9 @@ switch ($Action) {
     }
     'retry' { Restart-Sound StartPending 0 }
     'mictest' {
+        Write-Host 'Recording 5 seconds with the bottom microphone. Speak now, until the log appears.'
         Restart-Sound MicTest 1
         Get-Content (Join-Path $env:SystemRoot 'Temp\munch-audio-driver.log') -Tail 90
+        Write-Host 'The recording is C:\Windows\Temp\munch-mic-test.wav. It stays on this phone; delete it when you like.'
     }
 }

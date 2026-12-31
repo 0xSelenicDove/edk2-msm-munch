@@ -30,7 +30,8 @@ code 10. `retry` instead of `install` lets it try again.
 
 - One stream each way, 48 kHz, 16 bit, stereo. Windows converts everything else.
 - The microphone is the bottom one, the same sound on both channels. It is on only while a program records, and its first
-  300 ms are silent. Works on the phone (2026-12-31).
+  300 ms are silent. Works on the phone, also
+  while music plays and after sleep (2026-12-31).
 - The speakers and the memory access go off 3 seconds after the last sound. The ADSP keeps running until Windows
   hibernates, shuts down or stops the driver, and starts again with the next sound.
 - The sound is 80 ms behind.

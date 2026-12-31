@@ -42,6 +42,13 @@ static void BlockDone(ULONG Number, const APR_REPLY *Reply)
     (void)InterlockedIncrement(&mFailed);
 }
 
+// While the stream closes, the audio processor hands the blocks back empty.
+static void BlockReturned(ULONG Number, const APR_REPLY *Reply)
+{
+    UNREFERENCED_PARAMETER(Number);
+    UNREFERENCED_PARAMETER(Reply);
+}
+
 static bool Request(ULONG Block)
 {
     APR_MESSAGE Message = RecordRead(mMemory.Address + Block * BLOCK_DISTANCE, mHandle, BLOCK_BYTES, Block);
@@ -130,6 +137,7 @@ bool CaptureRun(CAPTURE_TAKE *Take)
 
 void CaptureStop(void)
 {
+    AdspListen(ADSP_RECORD, BlockReturned);
     if (mStreamOpen) {
         (void)AdspRequest("capture close", RecordClose(), 0, NULL);
     }

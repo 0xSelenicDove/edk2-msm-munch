@@ -1,6 +1,6 @@
 # munchaudio - built-in sound on munch (work in progress)
 
-This folder holds two drivers for the two built-in speakers. Use one at a time:
+This folder holds two drivers for the built-in speakers and the microphone. Use one at a time:
 
 - `munchaudio`: the Windows sound device, with volume and mute. Works on the phone (2026-12-30).
   Sound after hibernation is not tested yet.
@@ -8,7 +8,7 @@ This folder holds two drivers for the two built-in speakers. Use one at a time:
 
 Both start the audio processor (ADSP) with the phone's own firmware and set up the two speaker amps (TFA9874, I2C 0x34
 and 0x35). `ampsetup.c` refuses to switch an amp on with the booster on or a high gain, because there is no speaker
-protection yet. Nothing is flashed. The microphones do not work yet.
+protection yet. Nothing is flashed. The top microphone is not used yet.
 
 While sound plays, the ADSP can reach all memory below 4 GB (`smmucore.c`). That entry of the memory protection unit is
 put back afterwards. Letting it reach the sound buffer only is still to do.
@@ -28,12 +28,9 @@ again. The log is `C:\Windows\Temp\munch-audio-driver.log`.
 If Windows crashes while the driver starts the hardware, the driver stays off after the restart and Device Manager shows
 code 10. `retry` instead of `install` lets it try again.
 
-`mictest` restarts the sound device, records five seconds with the bottom microphone into
-`C:\Windows\Temp\munch-mic-test.wav` and prints the end of the log. The recording stays on the phone. Close everything that
-plays sound first, or the device cannot restart. The microphone chip
-answers (2026-12-30); recording is not tried on the phone yet.
-
-- One stream, 48 kHz, 16 bit, stereo. Windows converts everything else.
+- One stream each way, 48 kHz, 16 bit, stereo. Windows converts everything else.
+- The microphone is the bottom one, the same sound on both channels. It is on only while a program records, and its first
+  300 ms are silent. A test recording was heard on 2026-12-31; as a Windows microphone it is not tried yet.
 - The speakers and the memory access go off 3 seconds after the last sound. The ADSP keeps running until Windows
   hibernates, shuts down or stops the driver, and starts again with the next sound.
 - The sound is 80 ms behind.
@@ -50,7 +47,10 @@ The log is copied next to the script as `munch-audio.log`.
 | File | Purpose |
 |---|---|
 | `adapter.cpp`, `wave.cpp`, `topology.cpp` | the sound device as Windows sees it |
-| `playback.c` | the thread that feeds the ADSP and switches the hardware on and off |
+| `sound.c` | start, stop and power of the whole device |
+| `playback.c`, `recording.c` | the two threads that feed the ADSP and Windows and switch the hardware on and off |
+| `ring.c`, `worker.c` | buffer shared with Windows; thread that can be put aside |
+| `hardware.c` | the ADSP, shared by both threads |
 | `guard.c` | keeps a crashing driver from starting again |
 | `munchadsp.c` | the test |
 | `speakers.c` | amps and the link to them |
@@ -61,8 +61,7 @@ The log is copied next to the script as `munch-audio.log`.
 | `soundmemory.c` | memory that the ADSP may reach while sound runs |
 | `microphone.c`, `micchip` | the bottom microphone: chip (WCD938x), SoundWire bus, TX macro |
 | `capture.c` | sound from the ADSP to Windows memory |
-| `mictest.c` | records five seconds once |
-| `smemcore`, `smp2pcore`, `glinkcore`, `mdtcore`, `ampcore`, `ampsetup`, `afecore`, `swrcore`, `streamcore`, `wavecore`, `tunecore`, `smmucore`, `playcore` | logic without hardware access; `run-tests.sh` tests it |
+| `smemcore`, `smp2pcore`, `glinkcore`, `mdtcore`, `ampcore`, `ampsetup`, `afecore`, `swrcore`, `streamcore`, `tunecore`, `smmucore`, `playcore` | logic without hardware access; `run-tests.sh` tests it |
 
 ## Credits
 

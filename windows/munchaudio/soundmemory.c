@@ -9,6 +9,8 @@
 #define ADSP_STREAM_BITS    (1ULL << 32)        // selects that stream in the addresses we hand over
 #define HIGHEST_ADDRESS     0xFFFFFFFFLL        // the audio processor passes on 32 address bits
 
+static EX_PUSH_LOCK    mLock;
+static ULONG           mUsers;
 static volatile UCHAR *mSmmu;
 static SMMU_PASS       mPass;
 
@@ -55,7 +57,17 @@ void SoundMemoryFree(SOUND_MEMORY *Memory)
     }
 }
 
-bool SoundMemoryAllow(const SOUND_MEMORY *Memory)
+// The caller holds the lock.
+static void CloseGate(void)
+{
+    SmmuRestore(&mSmmuIo, &mPass);
+    RtlZeroMemory(&mPass, sizeof(mPass));
+    Unmap(mSmmu, SMMU_REGISTERS);
+    mSmmu = NULL;
+}
+
+// The caller holds the lock.
+static bool OpenGate(void)
 {
     SMMU_PASS Pass;
     bool      Allowed;
@@ -65,24 +77,39 @@ bool SoundMemoryAllow(const SOUND_MEMORY *Memory)
         LogF("sound memory: cannot map the protection unit");
         return false;
     }
-    RtlZeroMemory(Memory->Buffer, Memory->Size);
-    __dsb(_ARM64_BARRIER_SY);
     Allowed = SmmuAllow(&mSmmuIo, ADSP_STREAM_ID, &Pass);
     mPass = Pass;
-    LogF("result: memory access %s, buffer 0x%llx, entry %u was 0x%08x 0x%08x, %s, bank at 0x%x",
-         Allowed ? "ALLOWED" : "not allowed", Memory->Address, Pass.Entry, Pass.OldMatch, Pass.OldRoute,
-         Pass.Changed ? "changed" : "not changed", Pass.BankOffset);
+    LogF("result: memory access %s, entry %u was 0x%08x 0x%08x, %s, bank at 0x%x", Allowed ? "ALLOWED" : "not allowed",
+         Pass.Entry, Pass.OldMatch, Pass.OldRoute, Pass.Changed ? "changed" : "not changed", Pass.BankOffset);
+    if (!Allowed) {
+        CloseGate();
+    }
     return Allowed;
 }
 
-void SoundMemoryBlock(void)
+bool SoundMemoryAllow(SOUND_MEMORY *Memory)
 {
-    if (mSmmu != NULL) {
-        SmmuRestore(&mSmmuIo, &mPass);
-        RtlZeroMemory(&mPass, sizeof(mPass));
-        Unmap(mSmmu, SMMU_REGISTERS);
-        mSmmu = NULL;
+    RtlZeroMemory(Memory->Buffer, Memory->Size);
+    __dsb(_ARM64_BARRIER_SY);
+    TakeLock(&mLock);
+    Memory->Allowed = mUsers != 0 || OpenGate();
+    mUsers += Memory->Allowed ? 1U : 0;
+    GiveLock(&mLock);
+    return Memory->Allowed;
+}
+
+void SoundMemoryBlock(SOUND_MEMORY *Memory)
+{
+    if (!Memory->Allowed) {
+        return;
     }
+    TakeLock(&mLock);
+    Memory->Allowed = false;
+    mUsers--;
+    if (mUsers == 0) {
+        CloseGate();
+    }
+    GiveLock(&mLock);
 }
 
 void SoundMemoryLogFaults(void)

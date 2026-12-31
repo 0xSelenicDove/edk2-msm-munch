@@ -20,8 +20,9 @@ static ULONG        mDevice;
 static bool         mMapped;
 static bool         mDeviceOpen;
 static bool         mStreamOpen;
-static ULONG        mFull;                      // blocks with sound in them, one bit each
-static ULONG        mFailed;
+// Changed by whichever thread polls the audio processor.
+static volatile LONG mFull;                     // blocks with sound in them, one bit each
+static volatile LONG mFailed;
 
 static void BlockDone(ULONG Number, const APR_REPLY *Reply)
 {
@@ -31,22 +32,22 @@ static void BlockDone(ULONG Number, const APR_REPLY *Reply)
     // status, address, address, handle, bytes, offset
     if (Reply->Opcode == STREAM_READ_DONE && Reply->Words[0] == 0 && Reply->Words[4] == BLOCK_BYTES &&
         Reply->Words[5] == 0) {
-        mFull |= 1U << Number;
+        (void)InterlockedOr(&mFull, 1L << Number);
         return;
     }
     if (mFailed == 0) {
         LogF("capture: block %lu FAILED (answer 0x%08x: 0x%x 0x%x 0x%x 0x%x 0x%x 0x%x)", Number, Reply->Opcode,
              Reply->Words[0], Reply->Words[1], Reply->Words[2], Reply->Words[3], Reply->Words[4], Reply->Words[5]);
     }
-    mFailed++;
+    (void)InterlockedIncrement(&mFailed);
 }
 
 static bool Request(ULONG Block)
 {
     APR_MESSAGE Message = RecordRead(mMemory.Address + Block * BLOCK_DISTANCE, mHandle, BLOCK_BYTES, Block);
 
-    mFull &= ~(1U << Block);
-    return AdspPost(&Message, Block);
+    (void)InterlockedAnd(&mFull, ~(1L << Block));
+    return AdspPost(ADSP_RECORD, &Message, Block);
 }
 
 static bool RequestAll(void)
@@ -67,7 +68,7 @@ bool CaptureStart(void)
 
     mFull = 0;
     mFailed = 0;
-    AdspListen(BlockDone);
+    AdspListen(ADSP_RECORD, BlockDone);
     if (!SoundMemoryAllocate(&mMemory, BUFFER_SIZE) || !SoundMemoryAllow(&mMemory)) {
         return false;
     }
@@ -98,7 +99,7 @@ static bool Record(CAPTURE_TAKE *Take)
 
     while (Ok && More) {
         Ok = AdspPoll() && mFailed == 0;
-        while (Ok && More && (mFull & (1U << Next)) != 0) {
+        while (Ok && More && (mFull & (1L << Next)) != 0) {
             __dsb(_ARM64_BARRIER_SY);
             More = Take((const int16_t *)(mMemory.Buffer + Next * BLOCK_DISTANCE), CAPTURE_BLOCK_FRAMES);
             Ok = Request(Next);
@@ -112,7 +113,7 @@ static bool Record(CAPTURE_TAKE *Take)
         }
         SleepMs(POLL_MS);
     }
-    LogF("result: recording %s, %lu blocks, %lu failed", Ok ? "DONE" : "STOPPED EARLY", Count, mFailed);
+    LogF("result: recording %s, %lu blocks, %ld failed", Ok ? "DONE" : "STOPPED EARLY", Count, mFailed);
     SoundMemoryLogFaults();
     return Ok;
 }
@@ -129,25 +130,23 @@ bool CaptureRun(CAPTURE_TAKE *Take)
 
 void CaptureStop(void)
 {
-    bool Released = true;
-
     if (mStreamOpen) {
-        Released = AdspRequest("capture close", RecordClose(), 0, NULL);
+        (void)AdspRequest("capture close", RecordClose(), 0, NULL);
     }
     if (mDeviceOpen) {
         (void)AdspRequest("capture device close", StreamCloseDevice(mDevice), 0, NULL);
     }
     if (mMapped) {
-        Released = AdspRequest("capture memory release", StreamUnmap(mHandle), 0, NULL) && Released;
+        (void)AdspRequest("capture memory release", StreamUnmap(mHandle), 0, NULL);
     }
     mStreamOpen = false;
     mDeviceOpen = false;
     mMapped = false;
-    AdspListen(NULL);
-    SoundMemoryBlock();
-    if (Released) {
-        SoundMemoryFree(&mMemory);
-    } else {
-        LogF("capture: buffer kept, the audio processor may still write to it");
-    }
+    AdspListen(ADSP_RECORD, NULL);
+    SoundMemoryBlock(&mMemory);
+}
+
+void CaptureFree(void)
+{
+    SoundMemoryFree(&mMemory);
 }

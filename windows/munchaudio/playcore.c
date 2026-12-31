@@ -60,6 +60,35 @@ uint32_t PlayCopy(int16_t *Out, uint32_t Count, const int16_t *Ring, uint32_t Si
     return Frame * PLAY_FRAME_BYTES;
 }
 
+uint32_t PlayStore(int16_t *Ring, uint32_t Size, uint32_t Offset, const int16_t *Mono, uint32_t Count)
+{
+    uint32_t Frames = Size / PLAY_FRAME_BYTES;
+    uint32_t Frame = Offset / PLAY_FRAME_BYTES;
+    uint32_t I;
+    uint32_t Channel;
+
+    for (I = 0; I < Count; I++) {
+        for (Channel = 0; Channel < PLAY_CHANNELS; Channel++) {
+            Ring[PLAY_CHANNELS * Frame + Channel] = Mono[I];
+        }
+        Frame = Frame + 1U == Frames ? 0 : Frame + 1U;
+    }
+    return Frame * PLAY_FRAME_BYTES;
+}
+
+int32_t PlayPeak(const int16_t *Samples, uint32_t Count)
+{
+    int32_t  Peak = 0;
+    uint32_t I;
+
+    for (I = 0; I < Count; I++) {
+        int32_t Distance = Samples[I] < 0 ? -(int32_t)Samples[I] : Samples[I];
+
+        Peak = Distance > Peak ? Distance : Peak;
+    }
+    return Peak;
+}
+
 uint64_t PlayPosition(uint64_t Read, uint32_t BlockBytes, uint64_t Elapsed)
 {
     uint64_t BlockFrames = BlockBytes / PLAY_FRAME_BYTES;

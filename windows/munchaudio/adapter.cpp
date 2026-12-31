@@ -1,17 +1,18 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 /*
- * adapter - the Windows sound device "munch speakers": start, stop and power.  wave.cpp and topology.cpp describe it to
- * Windows, playback.c does the work.
+ * adapter - the Windows sound device "munch built-in audio": start, stop and power.  wave.cpp and topology.cpp describe
+ * it to Windows, playback.c and recording.c do the work.
  */
 #include "miniports.h"
 
 extern "C" {
 #include "guard.h"
+#include "sound.h"
 #include "../munchuart/filelog.h"
 DRIVER_INITIALIZE DriverEntry;
 }
 
-#define MAX_SUBDEVICES  2U
+#define MAX_SUBDEVICES  4U
 
 static PDRIVER_UNLOAD mPortUnload;
 
@@ -55,7 +56,7 @@ STDMETHODIMP CPower::NonDelegatingQueryInterface(REFIID Interface, PVOID *Object
 STDMETHODIMP_(void) CPower::PowerChangeState(POWER_STATE NewState)
 {
     LogF("power: device state D%d", NewState.DeviceState - PowerDeviceD0);
-    PlaybackPower(NewState.DeviceState == PowerDeviceD0);
+    SoundPower(NewState.DeviceState == PowerDeviceD0);
 }
 
 STDMETHODIMP_(NTSTATUS) CPower::QueryPowerChangeState(POWER_STATE NewStateQuery)
@@ -113,20 +114,41 @@ static NTSTATUS AddSubdevice(PDEVICE_OBJECT Device, PIRP Irp, PRESOURCELIST Reso
     return Status;
 }
 
-static NTSTATUS AddSubdevices(PDEVICE_OBJECT Device, PIRP Irp, PRESOURCELIST Resources)
+// The names are those in munchaudio.inf.
+static NTSTATUS AddSpeakers(PDEVICE_OBJECT Device, PIRP Irp, PRESOURCELIST Resources)
 {
     PPORT    Wave;
     PPORT    Topology;
     NTSTATUS Status;
 
-    // The names are those in munchaudio.inf.
-    Status = AddSubdevice(Device, Irp, Resources, L"Wave", CLSID_PortWaveRT, NewWaveMiniport(), &Wave);
+    Status = AddSubdevice(Device, Irp, Resources, L"Wave", CLSID_PortWaveRT, NewWaveMiniport(false), &Wave);
     if (!NT_SUCCESS(Status)) {
         return Status;
     }
-    Status = AddSubdevice(Device, Irp, Resources, L"Topology", CLSID_PortTopology, NewTopologyMiniport(), &Topology);
+    Status = AddSubdevice(Device, Irp, Resources, L"Topology", CLSID_PortTopology, NewTopologyMiniport(false),
+                          &Topology);
     if (NT_SUCCESS(Status)) {
-        Status = PcRegisterPhysicalConnection(Device, Wave, WAVE_PIN_SPEAKERS, Topology, TOPOLOGY_PIN_WAVE);
+        Status = PcRegisterPhysicalConnection(Device, Wave, WAVE_PIN_BRIDGE, Topology, TOPOLOGY_PIN_WAVE);
+        Topology->Release();
+    }
+    Wave->Release();
+    return Status;
+}
+
+static NTSTATUS AddMicrophone(PDEVICE_OBJECT Device, PIRP Irp, PRESOURCELIST Resources)
+{
+    PPORT    Wave;
+    PPORT    Topology;
+    NTSTATUS Status;
+
+    Status = AddSubdevice(Device, Irp, Resources, L"MicWave", CLSID_PortWaveRT, NewWaveMiniport(true), &Wave);
+    if (!NT_SUCCESS(Status)) {
+        return Status;
+    }
+    Status = AddSubdevice(Device, Irp, Resources, L"MicTopology", CLSID_PortTopology, NewTopologyMiniport(true),
+                          &Topology);
+    if (NT_SUCCESS(Status)) {
+        Status = PcRegisterPhysicalConnection(Device, Topology, MIC_TOPOLOGY_PIN_WAVE, Wave, WAVE_PIN_BRIDGE);
         Topology->Release();
     }
     Wave->Release();
@@ -135,16 +157,19 @@ static NTSTATUS AddSubdevices(PDEVICE_OBJECT Device, PIRP Irp, PRESOURCELIST Res
 
 static NTSTATUS StartDevice(PDEVICE_OBJECT Device, PIRP Irp, PRESOURCELIST Resources)
 {
-    NTSTATUS Status = PlaybackOpen();
+    NTSTATUS Status = SoundOpen();
 
     if (NT_SUCCESS(Status)) {
         Status = RegisterPower(Device);
     }
     if (NT_SUCCESS(Status)) {
-        Status = AddSubdevices(Device, Irp, Resources);
+        Status = AddSpeakers(Device, Irp, Resources);
+    }
+    if (NT_SUCCESS(Status)) {
+        Status = AddMicrophone(Device, Irp, Resources);
     }
     if (!NT_SUCCESS(Status)) {
-        PlaybackClose();
+        SoundClose();
     }
     LogF("result: sound device %s, status 0x%08x", NT_SUCCESS(Status) ? "STARTED" : "not started", Status);
     return Status;
@@ -170,7 +195,7 @@ static NTSTATUS PnpDispatch(PDEVICE_OBJECT Device, PIRP Irp)
     UCHAR Minor = IoGetCurrentIrpStackLocation(Irp)->MinorFunction;
 
     if (Minor == IRP_MN_STOP_DEVICE || Minor == IRP_MN_SURPRISE_REMOVAL || Minor == IRP_MN_REMOVE_DEVICE) {
-        PlaybackClose();
+        SoundClose();
     }
     return PcDispatchIrp(Device, Irp);
 }

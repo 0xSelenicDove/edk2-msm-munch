@@ -1,12 +1,14 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 /*
- * topology - the part of the sound device behind the stream: volume, mute and the built-in speakers.
+ * topology - the part of the sound device behind the stream: volume, mute and the built-in speakers; and the
+ * built-in microphone, whose volume Windows changes itself.
  *
  * Adapted from lgs3137's elish-audio and nishant713's pipa-audio (BSD-2-Clause-Patent).
  */
 #include "miniports.h"
 
 #define PIN_SPEAKERS      1U
+#define PIN_MICROPHONE    0U
 #define ALL_CHANNELS      0xFFFFFFFFU
 #define VOLUME_STEP       (PLAY_DB / 2)
 #define GET_AND_SET       (KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_SET | KSPROPERTY_TYPE_BASICSUPPORT)
@@ -130,14 +132,14 @@ static NTSTATUS MuteProperty(PPCPROPERTY_REQUEST Request)
     return STATUS_SUCCESS;
 }
 
-static NTSTATUS JackProperty(PPCPROPERTY_REQUEST Request)
+static NTSTATUS DescribeJack(PPCPROPERTY_REQUEST Request, ULONG Pin, ULONG Channels)
 {
     PKSMULTIPLE_ITEM    Item = static_cast<PKSMULTIPLE_ITEM>(Request->Value);
     PKSJACK_DESCRIPTION Jack;
     const ULONG         Size = sizeof(KSMULTIPLE_ITEM) + sizeof(KSJACK_DESCRIPTION);
     NTSTATUS            Status;
 
-    if (Request->InstanceSize < sizeof(ULONG) || *static_cast<PULONG>(Request->Instance) != PIN_SPEAKERS) {
+    if (Request->InstanceSize < sizeof(ULONG) || *static_cast<PULONG>(Request->Instance) != Pin) {
         return STATUS_INVALID_PARAMETER;
     }
     if (!HasRoom(Request, Size, &Status)) {
@@ -147,7 +149,7 @@ static NTSTATUS JackProperty(PPCPROPERTY_REQUEST Request)
     Item->Count = 1;
     Jack = reinterpret_cast<PKSJACK_DESCRIPTION>(Item + 1);
     RtlZeroMemory(Jack, sizeof(*Jack));
-    Jack->ChannelMapping = KSAUDIO_SPEAKER_STEREO;
+    Jack->ChannelMapping = Channels;
     Jack->ConnectionType = eConnTypeUnknown;
     Jack->GeoLocation = eGeoLocFront;
     Jack->GenLocation = eGenLocPrimaryBox;
@@ -156,15 +158,29 @@ static NTSTATUS JackProperty(PPCPROPERTY_REQUEST Request)
     return STATUS_SUCCESS;
 }
 
+static NTSTATUS JackProperty(PPCPROPERTY_REQUEST Request)
+{
+    return DescribeJack(Request, PIN_SPEAKERS, KSAUDIO_SPEAKER_STEREO);
+}
+
+static NTSTATUS MicJackProperty(PPCPROPERTY_REQUEST Request)
+{
+    return DescribeJack(Request, PIN_MICROPHONE, 0);
+}
+
 static PCPROPERTY_ITEM mVolumeItem = { &KSPROPSETID_Audio, KSPROPERTY_AUDIO_VOLUMELEVEL, GET_AND_SET, VolumeProperty };
 static PCPROPERTY_ITEM mMuteItem = { &KSPROPSETID_Audio, KSPROPERTY_AUDIO_MUTE, GET_AND_SET, MuteProperty };
 static PCPROPERTY_ITEM mJackItem = {
     &KSPROPSETID_Jack, KSPROPERTY_JACK_DESCRIPTION, KSPROPERTY_TYPE_GET, JackProperty
 };
+static PCPROPERTY_ITEM mMicJackItem = {
+    &KSPROPSETID_Jack, KSPROPERTY_JACK_DESCRIPTION, KSPROPERTY_TYPE_GET, MicJackProperty
+};
 
 static PCAUTOMATION_TABLE mVolumeTable = { sizeof(PCPROPERTY_ITEM), 1, &mVolumeItem, 0, 0, NULL, 0, 0, NULL };
 static PCAUTOMATION_TABLE mMuteTable = { sizeof(PCPROPERTY_ITEM), 1, &mMuteItem, 0, 0, NULL, 0, 0, NULL };
 static PCAUTOMATION_TABLE mFilterTable = { sizeof(PCPROPERTY_ITEM), 1, &mJackItem, 0, 0, NULL, 0, 0, NULL };
+static PCAUTOMATION_TABLE mMicFilterTable = { sizeof(PCPROPERTY_ITEM), 1, &mMicJackItem, 0, 0, NULL, 0, 0, NULL };
 
 static KSDATARANGE mBridgeRange = {
     { sizeof(KSDATARANGE), 0, 0, 0, STATICGUIDOF(KSDATAFORMAT_TYPE_AUDIO), STATICGUIDOF(KSDATAFORMAT_SUBTYPE_ANALOG),
@@ -200,12 +216,36 @@ static PCFILTER_DESCRIPTOR mFilter = {
     0, NULL
 };
 
+static PCPIN_DESCRIPTOR mMicPins[] = {
+    { 0, 0, 0, NULL,                                        // PIN_MICROPHONE
+      { 0, NULL, 0, NULL, ARRAYSIZE(mBridgeRanges), mBridgeRanges, KSPIN_DATAFLOW_IN, KSPIN_COMMUNICATION_NONE,
+        &KSNODETYPE_MICROPHONE, NULL, 0 } },
+    { 0, 0, 0, NULL,                                        // MIC_TOPOLOGY_PIN_WAVE
+      { 0, NULL, 0, NULL, ARRAYSIZE(mBridgeRanges), mBridgeRanges, KSPIN_DATAFLOW_OUT, KSPIN_COMMUNICATION_NONE,
+        &KSCATEGORY_AUDIO, NULL, 0 } }
+};
+
+static PCCONNECTION_DESCRIPTOR mMicConnections[] = {
+    { PCFILTER_NODE, PIN_MICROPHONE, PCFILTER_NODE, MIC_TOPOLOGY_PIN_WAVE }
+};
+
+static PCFILTER_DESCRIPTOR mMicFilter = {
+    0, &mMicFilterTable,
+    sizeof(PCPIN_DESCRIPTOR), ARRAYSIZE(mMicPins), mMicPins,
+    sizeof(PCNODE_DESCRIPTOR), 0, NULL,
+    ARRAYSIZE(mMicConnections), mMicConnections,
+    0, NULL
+};
+
 class CTopology : public IMiniportTopology, public CUnknown
 {
 public:
     DECLARE_STD_UNKNOWN();
-    CTopology() : CUnknown(NULL) {}
+    explicit CTopology(bool Capture) : CUnknown(NULL), mCapture(Capture) {}
     IMP_IMiniportTopology;
+
+private:
+    const bool mCapture;
 };
 
 STDMETHODIMP CTopology::NonDelegatingQueryInterface(REFIID Interface, PVOID *Object)
@@ -222,7 +262,7 @@ STDMETHODIMP CTopology::NonDelegatingQueryInterface(REFIID Interface, PVOID *Obj
 
 STDMETHODIMP_(NTSTATUS) CTopology::GetDescription(PPCFILTER_DESCRIPTOR *Description)
 {
-    *Description = &mFilter;
+    *Description = mCapture ? &mMicFilter : &mFilter;
     return STATUS_SUCCESS;
 }
 
@@ -247,9 +287,9 @@ STDMETHODIMP_(NTSTATUS) CTopology::Init(PUNKNOWN UnknownAdapter, PRESOURCELIST R
     return STATUS_SUCCESS;
 }
 
-PUNKNOWN NewTopologyMiniport(void)
+PUNKNOWN NewTopologyMiniport(bool Capture)
 {
-    CTopology *Topology = new CTopology();
+    CTopology *Topology = new CTopology(Capture);
 
     if (Topology == NULL) {
         return NULL;

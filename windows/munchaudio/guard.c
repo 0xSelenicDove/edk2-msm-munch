@@ -10,7 +10,8 @@ typedef struct {
 
 static UNICODE_STRING mPath;
 static UNICODE_STRING mStartPending = RTL_CONSTANT_STRING(L"StartPending");
-static UNICODE_STRING mMicTest = RTL_CONSTANT_STRING(L"MicTest");
+static EX_PUSH_LOCK   mLock;
+static ULONG          mUsers;
 
 NTSTATUS GuardInit(PCUNICODE_STRING RegistryPath)
 {
@@ -46,7 +47,7 @@ static HANDLE OpenKey(void)
     return Key;
 }
 
-static bool IsSet(PUNICODE_STRING Name)
+bool GuardIsArmed(void)
 {
     VALUE_BUFFER Value;
     ULONG        Length;
@@ -56,7 +57,7 @@ static bool IsSet(PUNICODE_STRING Name)
     if (Key == NULL) {
         return false;
     }
-    if (NT_SUCCESS(ZwQueryValueKey(Key, Name, KeyValuePartialInformation, &Value, sizeof(Value), &Length)) &&
+    if (NT_SUCCESS(ZwQueryValueKey(Key, &mStartPending, KeyValuePartialInformation, &Value, sizeof(Value), &Length)) &&
         Value.Header.Type == REG_DWORD && Value.Header.DataLength == sizeof(Data)) {
         RtlCopyMemory(&Data, Value.Header.Data, sizeof(Data));
     }
@@ -64,43 +65,41 @@ static bool IsSet(PUNICODE_STRING Name)
     return Data != 0;
 }
 
-static bool Set(PUNICODE_STRING Name, ULONG Data, bool Flush)
+static void Set(ULONG Data, bool Flush)
 {
     HANDLE   Key = OpenKey();
     NTSTATUS Status;
 
     if (Key == NULL) {
-        return false;
+        return;
     }
-    Status = ZwSetValueKey(Key, Name, 0, REG_DWORD, &Data, sizeof(Data));
+    Status = ZwSetValueKey(Key, &mStartPending, 0, REG_DWORD, &Data, sizeof(Data));
     if (NT_SUCCESS(Status) && Flush) {
         Status = ZwFlushKey(Key);
     }
     if (!NT_SUCCESS(Status)) {
-        LogF("guard: cannot store %wZ, status 0x%08x", Name, Status);
+        LogF("guard: cannot store the state, status 0x%08x", Status);
     }
     (void)ZwClose(Key);
-    return NT_SUCCESS(Status);
-}
-
-bool GuardIsArmed(void)
-{
-    return IsSet(&mStartPending);
 }
 
 void GuardArm(void)
 {
-    (void)Set(&mStartPending, 1, true);
+    TakeLock(&mLock);
+    if (mUsers == 0) {
+        Set(1, true);
+    }
+    mUsers++;
+    GiveLock(&mLock);
 }
 
 // Not flushed: that could take longer than the sound that is waiting in the buffer.  Windows writes it soon.
 void GuardDisarm(void)
 {
-    (void)Set(&mStartPending, 0, false);
-}
-
-// Taken back on disk first, so that a crash in the test cannot repeat itself.
-bool GuardTakeMicTest(void)
-{
-    return IsSet(&mMicTest) && Set(&mMicTest, 0, true);
+    TakeLock(&mLock);
+    mUsers--;
+    if (mUsers == 0) {
+        Set(0, false);
+    }
+    GiveLock(&mLock);
 }

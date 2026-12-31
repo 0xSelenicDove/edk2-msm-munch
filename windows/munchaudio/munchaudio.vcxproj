@@ -41,9 +41,12 @@
     <ClCompile Include="capture.c" />
     <ClCompile Include="micchip.c" />
     <ClCompile Include="microphone.c" />
-    <ClCompile Include="mictest.c" />
     <ClCompile Include="soundmemory.c" />
-    <ClCompile Include="wavecore.c" />
+    <ClCompile Include="hardware.c" />
+    <ClCompile Include="recording.c" />
+    <ClCompile Include="ring.c" />
+    <ClCompile Include="sound.c" />
+    <ClCompile Include="worker.c" />
     <ClCompile Include="swrcore.c" />
     <ClCompile Include="adsp.c" />
     <ClCompile Include="firmwarecalls.c" />

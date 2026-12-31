@@ -61,6 +61,28 @@ static void TestRamp(void)
     assert(Out[0] < 100 && Out[1] > 31000 && Volume.Now[0] == PLAY_FULL && Volume.Now[1] == 0);
 }
 
+static void TestStore(void)
+{
+    int16_t  Mono[480];
+    uint32_t Offset = 0;
+
+    for (uint32_t I = 0; I < 480; I++) Mono[I] = (int16_t)(I * 7U - 900U);
+    for (uint32_t Round = 0; Round < 100; Round++) {
+        uint32_t Next = PlayStore(mRing, SIZE, Offset, Mono, 480);
+
+        for (uint32_t I = 0; I < 480; I++) {
+            uint32_t Frame = (Offset / 4 + I) % FRAMES;
+
+            assert(mRing[2 * Frame] == Mono[I] && mRing[2 * Frame + 1] == Mono[I]);
+        }
+        assert(Next == (Offset + 1920) % SIZE);
+        Offset = Next;
+    }
+    assert(PlayPeak(Mono, 480) == 479 * 7 - 900 && PlayPeak(Mono, 1) == 900 && PlayPeak(Mono, 0) == 0);
+    Mono[3] = INT16_MIN;
+    assert(PlayPeak(Mono, 480) == 32768);
+}
+
 static void TestPosition(void)
 {
     uint64_t Last = 0;
@@ -85,6 +107,7 @@ int main(void)
     TestGain();
     TestCopy();
     TestRamp();
+    TestStore();
     TestPosition();
     puts("playcore: ok");
     return 0;

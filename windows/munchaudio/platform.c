@@ -42,6 +42,18 @@ void RegWrite(volatile UCHAR *Base, ULONG Offset, ULONG Value)
     WRITE_REGISTER_ULONG((volatile ULONG *)(Base + Offset), Value);
 }
 
+void TakeLock(EX_PUSH_LOCK *Lock)
+{
+    KeEnterCriticalRegion();
+    ExAcquirePushLockExclusive(Lock);
+}
+
+void GiveLock(EX_PUSH_LOCK *Lock)
+{
+    ExReleasePushLockExclusive(Lock);
+    KeLeaveCriticalRegion();
+}
+
 void SleepMs(ULONG Ms)
 {
     LARGE_INTEGER Interval;

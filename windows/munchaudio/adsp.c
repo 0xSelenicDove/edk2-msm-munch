@@ -45,6 +45,7 @@
 #define APR_DOMAIN_APPS       5U
 #define APR_BASIC_ANSWER      0x000110E8U
 #define APR_POSTED            0x80000000U      // token flag of commands whose answer goes to the listener
+#define APR_STREAM_SHIFT      16U               // which stream, in the token of a posted command
 #define ANSWER_TIMEOUT_MS     1000U
 #define SERVICE_START_MS      3000U
 #define SERVICE_CORE          3U
@@ -59,9 +60,10 @@ static GLINK           mGlink;
 static bool            mClaimed;                // the secure firmware has accepted the image header
 static bool            mRunning;
 static bool            mRailsOn;
+static EX_PUSH_LOCK    mLock;                   // for the connection and everything below
 static ULONG           mToken;
 static APR_REPLY      *mReply;
-static ADSP_LISTENER  *mListener;
+static ADSP_LISTENER  *mListeners[ADSP_STREAMS];
 static bool            mAnswered;
 
 static void Ring(ULONG Signal)
@@ -89,6 +91,7 @@ static void GlinkPacket(void *Context, const uint8_t *Data, uint32_t Length)
     static APR_REPLY Posted;
     ULONG            Header[APR_HEADER_WORDS];
     ULONG            HeaderSize;
+    ULONG            Stream;
 
     UNREFERENCED_PARAMETER(Context);
     if (Length < APR_HEADER_SIZE) {
@@ -99,9 +102,10 @@ static void GlinkPacket(void *Context, const uint8_t *Data, uint32_t Length)
     if (HeaderSize < APR_HEADER_SIZE || HeaderSize > Length) {
         return;
     }
-    if ((Header[3] & APR_POSTED) != 0 && mListener != NULL) {
+    Stream = (Header[3] & ~APR_POSTED) >> APR_STREAM_SHIFT;
+    if ((Header[3] & APR_POSTED) != 0 && Stream < ADSP_STREAMS && mListeners[Stream] != NULL) {
         CopyReply(&Posted, Header[4], Data + HeaderSize, Length - HeaderSize);
-        mListener(Header[3] & ~APR_POSTED, &Posted);
+        mListeners[Stream](Header[3] & 0xFFFFU, &Posted);
     } else if (mReply != NULL && Header[3] == mToken) {
         CopyReply(mReply, Header[4], Data + HeaderSize, Length - HeaderSize);
         mAnswered = true;
@@ -384,9 +388,12 @@ static bool Send(const APR_MESSAGE *Message, ULONG Token, ULONG64 End)
 
 bool AdspCommand(const APR_MESSAGE *Message, ULONG TimeoutMs, APR_REPLY *Reply)
 {
-    ULONG64 End = NowMs() + TimeoutMs;
+    ULONG64 End;
     bool    Sent;
+    bool    Answered;
 
+    TakeLock(&mLock);
+    End = NowMs() + TimeoutMs;
     mToken = (mToken + 1) & ~APR_POSTED;
     mReply = Reply;
     mAnswered = false;
@@ -396,17 +403,19 @@ bool AdspCommand(const APR_MESSAGE *Message, ULONG TimeoutMs, APR_REPLY *Reply)
         SleepMs(1);
     }
     mReply = NULL;
-    if (!mAnswered) {
+    Answered = mAnswered;
+    GiveLock(&mLock);
+    if (!Answered) {
         LogF("ADSP: no answer to 0x%08x (sent %u, broken %u)", Message->Opcode, Sent, mGlink.Broken);
     }
-    return mAnswered;
+    return Answered;
 }
 
 bool AdspRequest(PCSTR Name, APR_MESSAGE Message, ULONG Wanted, APR_REPLY *Reply)
 {
-    static APR_REPLY Unused;
-    APR_REPLY       *Answer = Reply != NULL ? Reply : &Unused;
-    bool             Ok;
+    APR_REPLY  Unused;
+    APR_REPLY *Answer = Reply != NULL ? Reply : &Unused;
+    bool       Ok;
 
     RtlZeroMemory(Answer, sizeof(*Answer));
     Ok = AdspCommand(&Message, ANSWER_TIMEOUT_MS, Answer);
@@ -421,20 +430,32 @@ bool AdspRequest(PCSTR Name, APR_MESSAGE Message, ULONG Wanted, APR_REPLY *Reply
     return Ok;
 }
 
-void AdspListen(ADSP_LISTENER *Listener)
+void AdspListen(ADSP_STREAM Stream, ADSP_LISTENER *Listener)
 {
-    mListener = Listener;
+    TakeLock(&mLock);
+    mListeners[Stream] = Listener;
+    GiveLock(&mLock);
 }
 
-bool AdspPost(const APR_MESSAGE *Message, ULONG Number)
+bool AdspPost(ADSP_STREAM Stream, const APR_MESSAGE *Message, ULONG Number)
 {
-    return Send(Message, APR_POSTED | Number, NowMs() + ANSWER_TIMEOUT_MS);
+    bool Sent;
+
+    TakeLock(&mLock);
+    Sent = Send(Message, APR_POSTED | ((ULONG)Stream << APR_STREAM_SHIFT) | Number, NowMs() + ANSWER_TIMEOUT_MS);
+    GiveLock(&mLock);
+    return Sent;
 }
 
 bool AdspPoll(void)
 {
+    bool Ok;
+
+    TakeLock(&mLock);
     GlinkPoll(&mGlink);
-    return !mGlink.Broken;
+    Ok = !mGlink.Broken;
+    GiveLock(&mLock);
+    return Ok;
 }
 
 bool AdspWaitForServices(void)

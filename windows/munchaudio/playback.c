@@ -1,55 +1,38 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 /* playback - see playback.h */
 #include "playback.h"
-#include "adsp.h"
 #include "guard.h"
-#include "mictest.h"
-#include "playcore.h"
+#include "hardware.h"
+#include "ring.h"
 #include "speakers.h"
 #include "stream.h"
+#include "worker.h"
 #include "../munchuart/filelog.h"
 
-#define FIRMWARE_FOLDER    L"\\SystemRoot\\System32\\drivers\\munch-audio"
 #define BLOCK_MS           10U
-#define BLOCK_BYTES        (STREAM_BLOCK_FRAMES * PLAY_FRAME_BYTES)
 #define LINGER_BLOCKS      300U                 // 3 s of silence before the speakers go off
 #define PROVEN_CHECKS      8U                   // 2 s of sound: the start did not crash the phone
 #define MAX_FAILURES       3U
 #define DEFAULT_VOLUME     (-20 * PLAY_DB)      // until Windows sets its own
 
-static PETHREAD      mThread;
-static KEVENT        mWake;
-static KEVENT        mHardwareOff;
-static volatile LONG mQuit;
-static volatile LONG mPowerOff;
+C_ASSERT(STREAM_BLOCK_FRAMES == RING_BLOCK_FRAMES);
+
+static WORKER      mWorker;
+static RING        mRing;
 
 // Only the thread uses these.
-static bool          mAdspOn;
-static ULONG         mFailures;
-static ULONG         mSilentBlocks;
-static ULONG         mBlocksBeforeSound;
-static ULONG         mChecks;
-static bool          mProven;
+static ULONG       mFailures;
+static ULONG       mSilentBlocks;
+static ULONG       mBlocksBeforeSound;
+static ULONG       mChecks;
+static bool        mProven;
 
-// Shared with Windows' calls, under the lock.
-static KSPIN_LOCK    mLock;
-static const int16_t *mRing;
-static ULONG         mRingSize;
-static ULONG         mOffset;
-static ULONG64       mRead;                      // bytes since the start of the stream
-static ULONG64       mReadTime;
-static PLAY_VOLUME   mVolume;
-static LONG          mDecibels[PLAY_CHANNELS] = { DEFAULT_VOLUME, DEFAULT_VOLUME };
-static bool          mMuted;
+// Shared with Windows' calls, under the ring's lock.
+static PLAY_VOLUME mVolume;
+static LONG        mDecibels[PLAY_CHANNELS] = { DEFAULT_VOLUME, DEFAULT_VOLUME };
+static bool        mMuted;
 
 /* --- called by Windows --- */
-
-static ULONG64 Now(void)
-{
-    ULONG64 Counter;
-
-    return KeQueryInterruptTimePrecise(&Counter);
-}
 
 // The caller holds the lock.
 static void UpdateVolume(void)
@@ -61,55 +44,33 @@ static void UpdateVolume(void)
     }
 }
 
-void PlaybackAttach(const void *Ring, ULONG Size)
+void PlaybackAttach(void *Ring, ULONG Size)
 {
     KIRQL Irql;
     ULONG I;
 
-    KeAcquireSpinLock(&mLock, &Irql);
-    mRing = Ring;
-    mRingSize = Size;
-    mOffset = (ULONG)(mRead % Size);
+    KeAcquireSpinLock(&mRing.Lock, &Irql);
     for (I = 0; I < PLAY_CHANNELS; I++) {
         mVolume.Now[I] = 0;                     // fade in
     }
-    KeReleaseSpinLock(&mLock, Irql);
-    (void)KeSetEvent(&mWake, IO_NO_INCREMENT, FALSE);
+    KeReleaseSpinLock(&mRing.Lock, Irql);
+    RingAttach(&mRing, Ring, Size);
+    WorkerWake(&mWorker);
 }
 
 void PlaybackDetach(const void *Ring)
 {
-    KIRQL Irql;
-
-    KeAcquireSpinLock(&mLock, &Irql);
-    if (mRing == Ring) {
-        mRing = NULL;
-    }
-    KeReleaseSpinLock(&mLock, Irql);
+    RingDetach(&mRing, Ring);
 }
 
 void PlaybackRewind(void)
 {
-    KIRQL Irql;
-
-    KeAcquireSpinLock(&mLock, &Irql);
-    mOffset = 0;
-    mRead = 0;
-    KeReleaseSpinLock(&mLock, Irql);
+    RingRewind(&mRing);
 }
 
 ULONG PlaybackPosition(void)
 {
-    KIRQL   Irql;
-    ULONG64 Position;
-    ULONG   Offset;
-
-    KeAcquireSpinLock(&mLock, &Irql);
-    // Paused: everything that was read has been played.
-    Position = mRing != NULL ? PlayPosition(mRead, BLOCK_BYTES, Now() - mReadTime) : mRead;
-    Offset = mRingSize != 0 ? (ULONG)(Position % mRingSize) : 0;
-    KeReleaseSpinLock(&mLock, Irql);
-    return Offset;
+    return RingPosition(&mRing);
 }
 
 LONG PlaybackVolume(ULONG Channel)
@@ -121,10 +82,10 @@ void PlaybackSetVolume(ULONG Channel, LONG Decibels)
 {
     KIRQL Irql;
 
-    KeAcquireSpinLock(&mLock, &Irql);
+    KeAcquireSpinLock(&mRing.Lock, &Irql);
     mDecibels[Channel % PLAY_CHANNELS] = max(min(Decibels, 0), PLAY_LOWEST_DB);
     UpdateVolume();
-    KeReleaseSpinLock(&mLock, Irql);
+    KeReleaseSpinLock(&mRing.Lock, Irql);
 }
 
 bool PlaybackIsMuted(void)
@@ -136,52 +97,28 @@ void PlaybackMute(bool Muted)
 {
     KIRQL Irql;
 
-    KeAcquireSpinLock(&mLock, &Irql);
+    KeAcquireSpinLock(&mRing.Lock, &Irql);
     mMuted = Muted;
     UpdateVolume();
-    KeReleaseSpinLock(&mLock, Irql);
+    KeReleaseSpinLock(&mRing.Lock, Irql);
 }
 
 /* --- the thread --- */
 
-static bool IsStopping(void)
-{
-    return ReadAcquire(&mQuit) != 0 || ReadAcquire(&mPowerOff) != 0;
-}
-
-static bool IsAttached(void)
-{
-    KIRQL Irql;
-    bool  Attached;
-
-    KeAcquireSpinLock(&mLock, &Irql);
-    Attached = mRing != NULL;
-    KeReleaseSpinLock(&mLock, Irql);
-    return Attached;
-}
-
 // The next block for the audio processor: sound, or silence while there is none.  0 switches the speakers off.
 static uint32_t FillBlock(int16_t *Samples, uint32_t Count, uint32_t Position)
 {
-    KIRQL Irql;
-    bool  Sound = false;
+    bool Sound = false;
 
     UNREFERENCED_PARAMETER(Position);
-    if (IsStopping()) {
+    if (WorkerIsStopping(&mWorker)) {
         return 0;
     }
     if (mBlocksBeforeSound != 0) {
         // The first blocks are fetched all at once, before Windows has written that much.
         mBlocksBeforeSound--;
     } else {
-        KeAcquireSpinLock(&mLock, &Irql);
-        Sound = mRing != NULL;
-        if (Sound) {
-            mOffset = PlayCopy(Samples, Count, mRing, mRingSize, mOffset, &mVolume);
-            mRead += (ULONG64)Count * PLAY_FRAME_BYTES;
-            mReadTime = Now();
-        }
-        KeReleaseSpinLock(&mLock, Irql);
+        Sound = RingFetch(&mRing, Samples, Count, &mVolume);
         mSilentBlocks = Sound ? 0 : mSilentBlocks + 1;
     }
     if (!Sound) {
@@ -200,28 +137,21 @@ static bool CheckSpeakers(void)
     return SpeakersHealthy();
 }
 
-static void HardwareOff(void)
+static bool PlayWithHardware(void)
 {
-    if (mAdspOn) {
-        AdspStop();
-        StreamFree();
-        mAdspOn = false;
-    }
-}
+    bool Ok;
 
-static bool HardwareOn(void)
-{
-    if (mAdspOn) {
-        return true;
+    if (!HardwareTake()) {
+        return false;
     }
-    mAdspOn = true;                             // it has to be stopped after a failure, too
-    if (AdspStart(FIRMWARE_FOLDER) && AdspWaitForServices()) {
-        LogF("result: audio processor READY");
-        return true;
-    }
-    LogF("result: audio processor DID NOT START");
-    HardwareOff();
-    return false;
+    Ok = SpeakersOpen() && StreamStart() && SpeakersOn();
+    LogF("result: speakers %s", Ok ? "ON" : "did not start");
+    Ok = Ok && StreamPlay(FillBlock, CheckSpeakers);
+    SpeakersOff();
+    StreamStop();
+    SpeakersClose();
+    HardwareReturn(!Ok);
+    return Ok;
 }
 
 static bool PlayOnce(void)
@@ -234,14 +164,7 @@ static bool PlayOnce(void)
     mBlocksBeforeSound = STREAM_BLOCKS;
     mSilentBlocks = 0;
     mChecks = 0;
-    Ok = HardwareOn() && SpeakersOpen() && StreamStart() && SpeakersOn();
-    LogF("result: speakers %s", Ok ? "ON" : "did not start");
-    Ok = Ok && StreamPlay(FillBlock, CheckSpeakers);
-    SpeakersOff();
-    if (mAdspOn) {
-        StreamStop();
-        SpeakersClose();
-    }
+    Ok = PlayWithHardware();
     if (!mProven) {
         GuardDisarm();                          // it may not work, but it did not crash
     }
@@ -257,7 +180,7 @@ static void PlayToNobody(void)
     LogF("result: the speakers failed %lu times, sound goes nowhere until the driver restarts", mFailures);
     mBlocksBeforeSound = 0;
     mSilentBlocks = 0;
-    while (IsAttached() && !IsStopping()) {
+    while (!WorkerIsStopping(&mWorker) && RingIsAttached(&mRing)) {
         while (Next <= NowMs()) {
             (void)FillBlock(Dropped, STREAM_BLOCK_FRAMES, 0);
             Next += BLOCK_MS;
@@ -268,115 +191,35 @@ static void PlayToNobody(void)
 
 static void PlayWhileAttached(void)
 {
-    while (IsAttached() && !IsStopping()) {
+    while (!WorkerIsStopping(&mWorker) && RingIsAttached(&mRing)) {
         if (mFailures >= MAX_FAILURES) {
             PlayToNobody();
-        } else if (PlayOnce()) {
-            mFailures = 0;
         } else {
-            mFailures++;
-            HardwareOff();                      // the next try starts from the beginning
+            mFailures = PlayOnce() ? 0 : mFailures + 1U;
         }
     }
-}
-
-static KSTART_ROUTINE PlaybackThread;
-
-_Use_decl_annotations_
-static VOID PlaybackThread(PVOID Context)
-{
-    UNREFERENCED_PARAMETER(Context);
-    (void)KeSetPriorityThread(KeGetCurrentThread(), LOW_REALTIME_PRIORITY);
-    while (ReadAcquire(&mQuit) == 0) {
-        (void)KeWaitForSingleObject(&mWake, Executive, KernelMode, FALSE, NULL);
-        PlayWhileAttached();
-        if (ReadAcquire(&mPowerOff) != 0) {
-            HardwareOff();
-            mFailures = 0;
-            (void)KeSetEvent(&mHardwareOff, IO_NO_INCREMENT, FALSE);
-        }
+    if (WorkerIsStopping(&mWorker)) {
+        mFailures = 0;                          // the audio processor starts afresh after this
     }
-    HardwareOff();
-    (void)PsTerminateSystemThread(STATUS_SUCCESS);
 }
 
 /* --- start and stop --- */
 
-static NTSTATUS StartThread(void)
-{
-    OBJECT_ATTRIBUTES Attributes;
-    HANDLE            Thread;
-    NTSTATUS          Status;
-
-    InitializeObjectAttributes(&Attributes, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
-    Status = PsCreateSystemThread(&Thread, SYNCHRONIZE, &Attributes, NULL, NULL, PlaybackThread, NULL);
-    if (!NT_SUCCESS(Status)) {
-        return Status;
-    }
-    // Cannot fail: the handle is ours, valid and has the right access.
-    NT_VERIFY(NT_SUCCESS(ObReferenceObjectByHandle(Thread, SYNCHRONIZE, *PsThreadType, KernelMode, (PVOID *)&mThread,
-                                                   NULL)));
-    (void)ZwClose(Thread);
-    return STATUS_SUCCESS;
-}
-
 NTSTATUS PlaybackOpen(void)
 {
-    NTSTATUS Status;
-
-    if (mThread != NULL) {
-        return STATUS_SUCCESS;
-    }
-    if (GuardIsArmed()) {
-        LogF("result: NOT STARTED, because the last start did not finish.  See README.md");
-        return STATUS_DEVICE_HARDWARE_ERROR;
-    }
-    KeInitializeSpinLock(&mLock);
-    KeInitializeEvent(&mWake, SynchronizationEvent, FALSE);
-    KeInitializeEvent(&mHardwareOff, SynchronizationEvent, FALSE);
-    mQuit = 0;
-    mPowerOff = 0;
     mFailures = 0;
     mProven = false;
-    mRing = NULL;
+    RingInit(&mRing);
     UpdateVolume();
-
-    GuardArm();
-    Status = HardwareOn() ? STATUS_SUCCESS : STATUS_DEVICE_HARDWARE_ERROR;
-    if (NT_SUCCESS(Status)) {
-        if (GuardTakeMicTest()) {
-            MicTest();                          // here, because the thread does not use the audio processor yet
-        }
-        Status = StartThread();
-    }
-    if (!NT_SUCCESS(Status)) {
-        HardwareOff();
-    }
-    GuardDisarm();
-    return Status;
+    return WorkerOpen(&mWorker, PlayWhileAttached);
 }
 
 void PlaybackClose(void)
 {
-    if (mThread == NULL) {
-        return;
-    }
-    WriteRelease(&mQuit, 1);
-    (void)KeSetEvent(&mWake, IO_NO_INCREMENT, FALSE);
-    (void)KeWaitForSingleObject(mThread, Executive, KernelMode, FALSE, NULL);
-    ObDereferenceObject(mThread);
-    mThread = NULL;
+    WorkerClose(&mWorker);
 }
 
 void PlaybackPower(bool On)
 {
-    if (mThread == NULL || On == (ReadAcquire(&mPowerOff) == 0)) {
-        return;
-    }
-    KeClearEvent(&mHardwareOff);                // may be left over from an earlier time
-    WriteRelease(&mPowerOff, On ? 0 : 1);
-    (void)KeSetEvent(&mWake, IO_NO_INCREMENT, FALSE);
-    if (!On) {
-        (void)KeWaitForSingleObject(&mHardwareOff, Executive, KernelMode, FALSE, NULL);
-    }
+    WorkerPower(&mWorker, On);
 }

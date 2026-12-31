@@ -13,8 +13,6 @@
 NTSTATUS GuardInit(PCUNICODE_STRING RegistryPath);
 void     GuardFree(void);
 bool     GuardIsArmed(void);
+// Every GuardArm needs its GuardDisarm.  Armed while anybody needs it.
 void     GuardArm(void);                // returns when it is on disk
 void     GuardDisarm(void);
-
-// True once after "munchaudio-setup.ps1 mictest".
-bool     GuardTakeMicTest(void);

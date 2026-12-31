@@ -16,6 +16,10 @@ void            Unmap(volatile UCHAR *Base, SIZE_T Size);
 ULONG   RegRead(volatile UCHAR *Base, ULONG Offset);
 void    RegWrite(volatile UCHAR *Base, ULONG Offset, ULONG Value);
 
+// For threads that may wait.  A lock starts as zero.
+void    TakeLock(EX_PUSH_LOCK *Lock);
+void    GiveLock(EX_PUSH_LOCK *Lock);
+
 void    SleepMs(ULONG Ms);
 ULONG64 NowMs(void);
 

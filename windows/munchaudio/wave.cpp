@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 /*
- * wave - the part of the sound device that takes sound from Windows: one stream, 48 kHz, 16 bit, stereo.
+ * wave - the part of the sound device that exchanges sound with Windows: one filter for the speakers and
+ * one for the microphone, each with one stream, 48 kHz, 16 bit, stereo.
  *
  * Adapted from lgs3137's elish-audio and nishant713's pipa-audio (BSD-2-Clause-Patent).
  */
@@ -10,7 +11,25 @@
 #define MIN_BUFFER_SIZE     (4U * PAGE_SIZE)
 #define MAX_BUFFER_SIZE     (16U * PAGE_SIZE)
 #define WRITE_AHEAD_BYTES   (PLAY_RATE / 50U * PLAY_FRAME_BYTES)    // 20 ms: the thread reads 10 ms at a time
-#define DELAY_100NS         800000U                                 // the audio processor holds 80 ms
+#define PLAY_DELAY_100NS    800000U                                 // the audio processor holds 80 ms
+#define RECORD_DELAY_100NS  200000U                                 // two blocks
+
+// What a stream needs from playback.c or recording.c.
+typedef struct {
+    void (*Attach)(void *Ring, ULONG Size);
+    void (*Detach)(const void *Ring);
+    void (*Rewind)(void);
+    ULONG (*Position)(void);
+    ULONG AheadBytes;
+    ULONG Delay;
+} SIDE;
+
+static const SIDE mPlay = {
+    PlaybackAttach, PlaybackDetach, PlaybackRewind, PlaybackPosition, WRITE_AHEAD_BYTES, PLAY_DELAY_100NS
+};
+static const SIDE mRecord = {
+    RecordingAttach, RecordingDetach, RecordingRewind, RecordingPosition, 0, RECORD_DELAY_100NS
+};
 
 static bool IsOurFormat(PKSDATAFORMAT Format)
 {
@@ -28,16 +47,17 @@ class CStream : public IMiniportWaveRTStream, public CUnknown
 {
 public:
     DECLARE_STD_UNKNOWN();
-    CStream() : CUnknown(NULL), mBuffer(NULL), mSize(0), mState(KSSTATE_STOP) {}
+    explicit CStream(const SIDE *Side) : CUnknown(NULL), mSide(Side), mBuffer(NULL), mSize(0), mState(KSSTATE_STOP) {}
     ~CStream();
     IMP_IMiniportWaveRTStream;
 
 private:
     void ReleaseBuffer();
 
-    PVOID   mBuffer;
-    ULONG   mSize;
-    KSSTATE mState;
+    const SIDE *mSide;
+    PVOID       mBuffer;
+    ULONG       mSize;
+    KSSTATE     mState;
 };
 
 CStream::~CStream()
@@ -48,7 +68,7 @@ CStream::~CStream()
 void CStream::ReleaseBuffer()
 {
     if (mBuffer != NULL) {
-        PlaybackDetach(mBuffer);
+        mSide->Detach(mBuffer);
         ExFreePoolWithTag(mBuffer, MUNCH_AUDIO_TAG);
         mBuffer = NULL;
         mSize = 0;
@@ -77,7 +97,7 @@ CStream::AllocateAudioBuffer(ULONG RequestedSize, PMDL *AudioBufferMdl, ULONG *A
     if (mBuffer != NULL) {
         return STATUS_INVALID_DEVICE_STATE;
     }
-    // Whole pages: Windows maps them into the program that plays.
+    // Whole pages: Windows maps them into the program that plays or records.
     Size = (Size + PAGE_SIZE - 1U) & ~(PAGE_SIZE - 1U);
     Buffer = ExAllocatePool2(POOL_FLAG_NON_PAGED, Size, MUNCH_AUDIO_TAG);
     if (Buffer == NULL) {
@@ -111,7 +131,7 @@ STDMETHODIMP_(VOID) CStream::GetHWLatency(PKSRTAUDIO_HWLATENCY Latency)
 {
     Latency->FifoSize = 0;
     Latency->ChipsetDelay = 0;
-    Latency->CodecDelay = DELAY_100NS;
+    Latency->CodecDelay = mSide->Delay;
 }
 
 STDMETHODIMP_(NTSTATUS) CStream::GetPositionRegister(PKSRTAUDIO_HWREGISTER Register)
@@ -137,12 +157,12 @@ STDMETHODIMP_(NTSTATUS) CStream::SetState(KSSTATE State)
         if (mBuffer == NULL) {
             return STATUS_INVALID_DEVICE_STATE;
         }
-        PlaybackAttach(mBuffer, mSize);
+        mSide->Attach(mBuffer, mSize);
     } else if (State != KSSTATE_RUN && mState == KSSTATE_RUN) {
-        PlaybackDetach(mBuffer);
+        mSide->Detach(mBuffer);
     }
     if (State == KSSTATE_STOP) {
-        PlaybackRewind();
+        mSide->Rewind();
     }
     mState = State;
     return STATUS_SUCCESS;
@@ -150,10 +170,10 @@ STDMETHODIMP_(NTSTATUS) CStream::SetState(KSSTATE State)
 
 STDMETHODIMP_(NTSTATUS) CStream::GetPosition(PKSAUDIO_POSITION Position)
 {
-    ULONG Offset = PlaybackPosition();
+    ULONG Offset = mSide->Position();
 
     Position->PlayOffset = Offset;
-    Position->WriteOffset = mSize != 0 ? (Offset + WRITE_AHEAD_BYTES) % mSize : 0;
+    Position->WriteOffset = mSize != 0 ? (Offset + mSide->AheadBytes) % mSize : 0;
     return STATUS_SUCCESS;
 }
 
@@ -176,7 +196,7 @@ static PCPIN_DESCRIPTOR mPins[] = {
     { 1, 1, 0, NULL,
       { 0, NULL, 0, NULL, ARRAYSIZE(mSoundRanges), mSoundRanges, KSPIN_DATAFLOW_IN, KSPIN_COMMUNICATION_SINK,
         &KSCATEGORY_AUDIO, NULL, 0 } },
-    { 0, 0, 0, NULL,                                        // WAVE_PIN_SPEAKERS
+    { 0, 0, 0, NULL,                                        // WAVE_PIN_BRIDGE
       { 0, NULL, 0, NULL, ARRAYSIZE(mBridgeRanges), mBridgeRanges, KSPIN_DATAFLOW_OUT, KSPIN_COMMUNICATION_NONE,
         &KSCATEGORY_AUDIO, NULL, 0 } }
 };
@@ -185,7 +205,7 @@ static PCNODE_DESCRIPTOR mNodes[] = { { 0, NULL, &KSNODETYPE_DAC, NULL } };
 
 static PCCONNECTION_DESCRIPTOR mConnections[] = {
     { PCFILTER_NODE, 0, 0, 1 },
-    { 0, 0, PCFILTER_NODE, WAVE_PIN_SPEAKERS }
+    { 0, 0, PCFILTER_NODE, WAVE_PIN_BRIDGE }
 };
 
 static PCFILTER_DESCRIPTOR mFilter = {
@@ -196,12 +216,39 @@ static PCFILTER_DESCRIPTOR mFilter = {
     0, NULL
 };
 
+static PCPIN_DESCRIPTOR mMicPins[] = {
+    { 1, 1, 0, NULL,
+      { 0, NULL, 0, NULL, ARRAYSIZE(mSoundRanges), mSoundRanges, KSPIN_DATAFLOW_OUT, KSPIN_COMMUNICATION_SINK,
+        &KSCATEGORY_AUDIO, NULL, 0 } },
+    { 0, 0, 0, NULL,                                        // WAVE_PIN_BRIDGE
+      { 0, NULL, 0, NULL, ARRAYSIZE(mBridgeRanges), mBridgeRanges, KSPIN_DATAFLOW_IN, KSPIN_COMMUNICATION_NONE,
+        &KSCATEGORY_AUDIO, NULL, 0 } }
+};
+
+static PCNODE_DESCRIPTOR mMicNodes[] = { { 0, NULL, &KSNODETYPE_ADC, NULL } };
+
+static PCCONNECTION_DESCRIPTOR mMicConnections[] = {
+    { PCFILTER_NODE, WAVE_PIN_BRIDGE, 0, 1 },
+    { 0, 0, PCFILTER_NODE, 0 }
+};
+
+static PCFILTER_DESCRIPTOR mMicFilter = {
+    0, NULL,
+    sizeof(PCPIN_DESCRIPTOR), ARRAYSIZE(mMicPins), mMicPins,
+    sizeof(PCNODE_DESCRIPTOR), ARRAYSIZE(mMicNodes), mMicNodes,
+    ARRAYSIZE(mMicConnections), mMicConnections,
+    0, NULL
+};
+
 class CWave : public IMiniportWaveRT, public CUnknown
 {
 public:
     DECLARE_STD_UNKNOWN();
-    CWave() : CUnknown(NULL) {}
+    explicit CWave(bool Capture) : CUnknown(NULL), mCapture(Capture) {}
     IMP_IMiniportWaveRT;
+
+private:
+    const bool mCapture;
 };
 
 STDMETHODIMP CWave::NonDelegatingQueryInterface(REFIID Interface, PVOID *Object)
@@ -218,7 +265,7 @@ STDMETHODIMP CWave::NonDelegatingQueryInterface(REFIID Interface, PVOID *Object)
 
 STDMETHODIMP_(NTSTATUS) CWave::GetDescription(PPCFILTER_DESCRIPTOR *Description)
 {
-    *Description = &mFilter;
+    *Description = mCapture ? &mMicFilter : &mFilter;
     return STATUS_SUCCESS;
 }
 
@@ -270,10 +317,10 @@ CWave::NewStream(PMINIPORTWAVERTSTREAM *Stream, PPORTWAVERTSTREAM PortStream, UL
 
     UNREFERENCED_PARAMETER(PortStream);
     UNREFERENCED_PARAMETER(Pin);
-    if (Capture || !IsOurFormat(DataFormat)) {
+    if ((Capture != FALSE) != mCapture || !IsOurFormat(DataFormat)) {
         return STATUS_NOT_SUPPORTED;
     }
-    New = new CStream();
+    New = new CStream(mCapture ? &mRecord : &mPlay);
     if (New == NULL) {
         return STATUS_INSUFFICIENT_RESOURCES;
     }
@@ -292,9 +339,9 @@ STDMETHODIMP_(NTSTATUS) CWave::GetDeviceDescription(PDEVICE_DESCRIPTION DeviceDe
     return STATUS_SUCCESS;
 }
 
-PUNKNOWN NewWaveMiniport(void)
+PUNKNOWN NewWaveMiniport(bool Capture)
 {
-    CWave *Wave = new CWave();
+    CWave *Wave = new CWave(Capture);
 
     if (Wave == NULL) {
         return NULL;

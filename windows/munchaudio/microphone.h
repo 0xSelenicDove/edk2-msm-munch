@@ -4,6 +4,8 @@
 
 #include "platform.h"
 
-// The audio processor must be running.  Call MicrophoneClose afterwards, also after a failure.
+// The audio processor must be running.  The microphone starts muted: unmute it after 300 ms, when it has settled.
+// Call MicrophoneClose afterwards, also after a failure.
 bool MicrophoneOpen(void);
+void MicrophoneUnmute(void);
 void MicrophoneClose(void);

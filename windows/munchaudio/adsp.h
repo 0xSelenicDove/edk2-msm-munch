@@ -1,5 +1,9 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
-/* adsp - start the audio processor and exchange APR packets with its services.  One caller at a time. */
+/*
+ * adsp - start the audio processor and exchange APR packets with its services.
+ *
+ * Several threads may send and poll at the same time.  Start and stop only when nobody else does.
+ */
 #pragma once
 
 #include "platform.h"
@@ -24,8 +28,10 @@ bool AdspCommand(const APR_MESSAGE *Message, ULONG TimeoutMs, APR_REPLY *Reply);
 // The same with a log line.  Wanted: opcode of the expected answer, 0 for a plain "done".  Reply may be NULL.
 bool AdspRequest(PCSTR Name, APR_MESSAGE Message, ULONG Wanted, APR_REPLY *Reply);
 
-// Commands that are answered later: AdspPost sends, AdspPoll hands the answers to the listener.
+// Commands that are answered later: AdspPost sends, AdspPoll hands the answers to the stream's listener.  Any thread
+// that polls may call it.  AdspListen returns when the old listener is not running any more.
+typedef enum { ADSP_PLAY, ADSP_RECORD, ADSP_STREAMS } ADSP_STREAM;
 typedef void ADSP_LISTENER(ULONG Number, const APR_REPLY *Reply);
-void AdspListen(ADSP_LISTENER *Listener);
-bool AdspPost(const APR_MESSAGE *Message, ULONG Number);
+void AdspListen(ADSP_STREAM Stream, ADSP_LISTENER *Listener);
+bool AdspPost(ADSP_STREAM Stream, const APR_MESSAGE *Message, ULONG Number);     // Number: up to 0xFFFF
 bool AdspPoll(void);                    // false if the connection is broken

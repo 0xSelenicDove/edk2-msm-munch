@@ -14,7 +14,7 @@
 #define BLOCK_BYTES         (STREAM_BLOCK_FRAMES * 4U)
 #define BLOCK_DISTANCE      PAGE_SIZE           // the audio processor wants aligned blocks
 #define BUFFER_SIZE         (BLOCKS * BLOCK_DISTANCE)
-#define ALL_BLOCKS          ((1U << BLOCKS) - 1U)
+#define ALL_BLOCKS          ((1L << BLOCKS) - 1L)
 #define STALL_MS            500U
 #define CHECK_MS            250U
 #define POLL_MS             2U
@@ -26,15 +26,16 @@ static ULONG        mDevice;
 static bool         mMapped;
 static bool         mDeviceOpen;
 static bool         mStreamOpen;
-static ULONG        mFree;                      // blocks that are ours, one bit each
-static ULONG        mFailed;
+// Changed by whichever thread polls the audio processor.
+static volatile LONG mFree;                     // blocks that are ours, one bit each
+static volatile LONG mFailed;
 
 static void BlockDone(ULONG Number, const APR_REPLY *Reply)
 {
     if (Number >= BLOCKS) {
         return;
     }
-    mFree |= 1U << Number;
+    (void)InterlockedOr(&mFree, 1L << Number);
     if (Reply->Opcode == STREAM_WRITE_DONE && Reply->Words[3] == 0) {
         return;
     }
@@ -42,7 +43,7 @@ static void BlockDone(ULONG Number, const APR_REPLY *Reply)
         LogF("stream: block %lu FAILED (answer 0x%08x, 0x%x, 0x%x)", Number, Reply->Opcode, Reply->Words[1],
              Reply->Words[3]);
     }
-    mFailed++;
+    (void)InterlockedIncrement(&mFailed);
 }
 
 bool StreamStart(void)
@@ -51,7 +52,7 @@ bool StreamStart(void)
 
     mFailed = 0;
     mFree = ALL_BLOCKS;
-    AdspListen(BlockDone);
+    AdspListen(ADSP_PLAY, BlockDone);
     if (!SoundMemoryAllocate(&mMemory, BUFFER_SIZE) || !SoundMemoryAllow(&mMemory)) {
         return false;
     }
@@ -75,14 +76,14 @@ static bool SendBlock(ULONG Block)
     APR_MESSAGE Message = StreamWrite(mMemory.Address + Block * BLOCK_DISTANCE, mHandle, BLOCK_BYTES, Block);
 
     __dsb(_ARM64_BARRIER_SY);
-    mFree &= ~(1U << Block);
-    return AdspPost(&Message, Block);
+    (void)InterlockedAnd(&mFree, ~(1L << Block));
+    return AdspPost(ADSP_PLAY, &Message, Block);
 }
 
 // Fills and sends every free block.  Position moves on; Ended is set when there is nothing left to play.
 static bool FillBlocks(STREAM_FILL *Fill, uint32_t *Position, ULONG *Next, bool *Ended)
 {
-    while (!*Ended && (mFree & (1U << *Next)) != 0) {
+    while (!*Ended && (mFree & (1L << *Next)) != 0) {
         uint32_t Frames = Fill((int16_t *)(mMemory.Buffer + *Next * BLOCK_DISTANCE), STREAM_BLOCK_FRAMES, *Position);
 
         if (Frames == 0) {
@@ -109,7 +110,7 @@ static bool Play(STREAM_FILL *Fill, STREAM_CHECK *Check)
     bool     Ok = FillBlocks(Fill, &Position, &Next, &Ended);
 
     while (Ok && !(Ended && mFree == ALL_BLOCKS)) {
-        ULONG Before = mFree;
+        LONG Before = mFree;
 
         Ok = AdspPoll() && mFailed == 0;
         if (mFree != Before) {
@@ -129,7 +130,7 @@ static bool Play(STREAM_FILL *Fill, STREAM_CHECK *Check)
         }
         SleepMs(POLL_MS);
     }
-    LogF("result: stream %s, %u frames in %llu ms, %lu gaps, %lu failed blocks", Ok ? "PLAYED" : "stopped early",
+    LogF("result: stream %s, %u frames in %llu ms, %lu gaps, %ld failed blocks", Ok ? "PLAYED" : "stopped early",
          Position, NowMs() - Begin, Gaps, mFailed);
     SoundMemoryLogFaults();
     return Ok;
@@ -159,8 +160,8 @@ void StreamStop(void)
     mStreamOpen = false;
     mDeviceOpen = false;
     mMapped = false;
-    AdspListen(NULL);
-    SoundMemoryBlock();
+    AdspListen(ADSP_PLAY, NULL);
+    SoundMemoryBlock(&mMemory);
 }
 
 void StreamFree(void)

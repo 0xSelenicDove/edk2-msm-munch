@@ -11,12 +11,14 @@
 extern "C" {
 #include "playback.h"
 #include "playcore.h"
+#include "recording.h"
 }
 
 // Pins that connect the two filters.
-#define WAVE_PIN_SPEAKERS   1U
-#define TOPOLOGY_PIN_WAVE   0U
+#define WAVE_PIN_BRIDGE         1U      // speakers and microphone
+#define TOPOLOGY_PIN_WAVE       0U
+#define MIC_TOPOLOGY_PIN_WAVE   1U
 
 // Each returns a new object with one reference, or NULL.
-PUNKNOWN NewWaveMiniport(void);
-PUNKNOWN NewTopologyMiniport(void);
+PUNKNOWN NewWaveMiniport(bool Capture);
+PUNKNOWN NewTopologyMiniport(bool Capture);

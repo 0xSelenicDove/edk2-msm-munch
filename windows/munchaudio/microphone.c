@@ -58,7 +58,6 @@
 #define GATE_OPEN         1U
 #define TX_PATH_LAST      0x42CU
 #define FILTER_START_MS   6U
-#define SETTLE_MS         300U
 #define CORE_HZ           19200000U
 #define CHIP_ID           0x3401U
 #define CHIP_ID_COUNT     4U
@@ -279,7 +278,7 @@ static bool ChipOn(void)
     return Ok;
 }
 
-// Muted until PathOpen.
+// Muted until MicrophoneUnmute.
 static void PathOn(void)
 {
     RegWrite(mTx, TX_CHIP_CLOCK0, 0);
@@ -297,9 +296,8 @@ static void PathOn(void)
 }
 
 // The fast filter has removed the offset; now down to 4 Hz.
-static void PathOpen(void)
+void MicrophoneUnmute(void)
 {
-    SleepMs(SETTLE_MS);
     Change(mTx, TX_PATH_FILTER, FILTER_MASK, 0);
     Change(mTx, TX_FILTER_GATE, GATE_MASK, GATE_CHANGE);
     SleepMs(1);
@@ -334,9 +332,6 @@ bool MicrophoneOpen(void)
     }
     PathOn();
     mPortOn = AdspRequest("mic format", AfeMicFormat(), 0, NULL) && AdspRequest("mic port", AfeMicPort(true), 0, NULL);
-    if (mPortOn) {
-        PathOpen();
-    }
     return mPortOn;
 }
 

@@ -19,7 +19,6 @@ run ampsetup ampsetup.c
 run afecore afecore.c
 run swrcore swrcore.c
 run micchip micchip.c swrcore.c
-run wavecore wavecore.c
 run streamcore streamcore.c
 run tunecore tunecore.c
 run smmucore smmucore.c

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
-/* playcore - volume, and reading 16-bit stereo from the ring buffer that Windows fills. */
+/* playcore - volume, and 16-bit stereo from and to the ring buffer that Windows fills or reads. */
 #pragma once
 
 #include "types.h"
@@ -21,6 +21,11 @@ int32_t PlayGain(int32_t Decibels);
 
 // Copies Count frames from the ring and returns the next offset.  Size and Offset: bytes, whole frames.
 uint32_t PlayCopy(int16_t *Out, uint32_t Count, const int16_t *Ring, uint32_t Size, uint32_t Offset, PLAY_VOLUME *Volume);
+
+// The opposite for a microphone: one channel in, the same on both channels of the ring.
+uint32_t PlayStore(int16_t *Ring, uint32_t Size, uint32_t Offset, const int16_t *Mono, uint32_t Count);
+// The largest distance from zero.
+int32_t  PlayPeak(const int16_t *Samples, uint32_t Count);
 
 // Where the sound is, in bytes since the start: moves evenly through the last block that was read, never back and never
 // past what was read.  Elapsed: 100 ns units since that block was read.

@@ -1,5 +1,5 @@
 ;
-; munchaudio.inf - built-in speakers of Xiaomi munch (POCO F4)
+; munchaudio.inf - built-in speakers and microphone of Xiaomi munch (POCO F4)
 ;
 
 [Version]
@@ -8,7 +8,7 @@ Class       = MEDIA
 ClassGuid   = {4D36E96C-E325-11CE-BFC1-08002BE10318}
 Provider    = %ManufacturerName%
 CatalogFile = munchaudio.cat
-DriverVer   = 12/30/2026,1.0.0.0
+DriverVer   = 12/30/2026,1.1.0.0
 PnpLockdown = 1
 
 [DestinationDirs]
@@ -50,6 +50,11 @@ AddInterface = %KSCATEGORY_RENDER%, "Wave", MunchAudio_Wave
 AddInterface = %KSCATEGORY_REALTIME%, "Wave", MunchAudio_Wave
 AddInterface = %KSCATEGORY_AUDIO%, "Topology", MunchAudio_Topology
 AddInterface = %KSCATEGORY_TOPOLOGY%, "Topology", MunchAudio_Topology
+AddInterface = %KSCATEGORY_AUDIO%, "MicWave", MunchAudio_MicWave
+AddInterface = %KSCATEGORY_CAPTURE%, "MicWave", MunchAudio_MicWave
+AddInterface = %KSCATEGORY_REALTIME%, "MicWave", MunchAudio_MicWave
+AddInterface = %KSCATEGORY_AUDIO%, "MicTopology", MunchAudio_MicTopology
+AddInterface = %KSCATEGORY_TOPOLOGY%, "MicTopology", MunchAudio_MicTopology
 
 [MunchAudio_Wave]
 AddReg = MunchAudio_Wave_AddReg
@@ -64,6 +69,20 @@ AddReg = MunchAudio_Topology_AddReg
 [MunchAudio_Topology_AddReg]
 HKR,,CLSID,,%ProxyClsid%
 HKR,,FriendlyName,,%TopologyName%
+
+[MunchAudio_MicWave]
+AddReg = MunchAudio_MicWave_AddReg
+
+[MunchAudio_MicWave_AddReg]
+HKR,,CLSID,,%ProxyClsid%
+HKR,,FriendlyName,,%MicWaveName%
+
+[MunchAudio_MicTopology]
+AddReg = MunchAudio_MicTopology_AddReg
+
+[MunchAudio_MicTopology_AddReg]
+HKR,,CLSID,,%ProxyClsid%
+HKR,,FriendlyName,,%MicTopologyName%
 
 [MunchAudio_Device.NT.Services]
 AddService = munchaudio, 0x00000002, MunchAudio_Service
@@ -82,8 +101,11 @@ DeviceDesc           = "munch built-in audio"
 ServiceDesc          = "munchaudio built-in audio"
 WaveName             = "munch speakers"
 TopologyName         = "munch speakers topology"
+MicWaveName          = "munch microphone"
+MicTopologyName      = "munch microphone topology"
 ProxyClsid           = "{17CCA71B-ECD7-11D0-B908-00A0C9223196}"
 KSCATEGORY_AUDIO     = "{6994AD04-93EF-11D0-A3CC-00A0C9223196}"
 KSCATEGORY_RENDER    = "{65E8773E-8F56-11D0-A3B9-00A0C9223196}"
+KSCATEGORY_CAPTURE   = "{65E8773D-8F56-11D0-A3B9-00A0C9223196}"
 KSCATEGORY_REALTIME  = "{EB115FFC-10C8-4964-831D-6DCB02E6F23F}"
 KSCATEGORY_TOPOLOGY  = "{DDA54A40-1E4C-11D1-A050-405705C10000}"

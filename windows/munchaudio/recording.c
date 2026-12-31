@@ -102,7 +102,7 @@ static bool RecordOnce(void)
 
 static void RecordSilence(void)
 {
-    static const int16_t Silence[RING_BLOCK_FRAMES];
+    static const int16_t Silence[RING_BLOCK_FRAMES] = { 0 };
     ULONG64              Next = NowMs();
 
     LogF("result: the microphone failed %lu times, silence until the driver restarts", mFailures);
